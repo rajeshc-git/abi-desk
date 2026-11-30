@@ -180,7 +180,8 @@ export class TicketController {
 
     const inReplyTo = extractHeader('in-reply-to') || extractHeader('in_reply_to');
     const references = extractHeader('references');
-    const messageId = body.MessageID || extractHeader('message-id') || extractHeader('message_id');
+    // Always prefer the real RFC 5322 Message-ID header over Postmark's internal UUID (body.MessageID)
+    const messageId = extractHeader('message-id') || extractHeader('message_id') || body.MessageID;
 
     // Universal CC parsing: Postmark (body.Cc, body.CcFull, headers) & CloudMailin (headers.cc, body.cc)
     const extractCcList = (): string[] => {
