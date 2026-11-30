@@ -130,8 +130,8 @@ const AVAILABLE_COLUMNS: ColumnDef[] = [
   { id: 'createdAt', label: 'Created Date & Time', category: 'metrics', default: true },
   { id: 'resolvedAt', label: 'Resolved Date & Time', category: 'metrics', default: true },
   { id: 'closedAt', label: 'Closed Date & Time', category: 'metrics', default: true },
-  { id: 'firstResponseTime', label: 'First Response (Mins)', category: 'metrics', default: true },
-  { id: 'resolutionTime', label: 'Resolution Time (Hours)', category: 'metrics', default: true },
+  { id: 'firstResponseTime', label: 'First Response Time', category: 'metrics', default: true },
+  { id: 'resolutionTime', label: 'Resolution Time', category: 'metrics', default: true },
 
   // Content & Analysis
   { id: 'rootCause', label: 'Root Cause Analysis', category: 'content', default: true },
