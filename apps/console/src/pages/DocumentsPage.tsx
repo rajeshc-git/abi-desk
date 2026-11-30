@@ -130,8 +130,8 @@ const AVAILABLE_COLUMNS: ColumnDef[] = [
   { id: 'createdAt', label: 'Created Date & Time', category: 'metrics', default: true },
   { id: 'resolvedAt', label: 'Resolved Date & Time', category: 'metrics', default: true },
   { id: 'closedAt', label: 'Closed Date & Time', category: 'metrics', default: true },
-  { id: 'firstResponseTime', label: 'First Response (HH:MM:SS)', category: 'metrics', default: true },
-  { id: 'resolutionTime', label: 'Resolution Time (HH:MM:SS)', category: 'metrics', default: true },
+  { id: 'firstResponseTime', label: 'First Response (Mins)', category: 'metrics', default: true },
+  { id: 'resolutionTime', label: 'Resolution Time (Hours)', category: 'metrics', default: true },
 
   // Content & Analysis
   { id: 'rootCause', label: 'Root Cause Analysis', category: 'content', default: true },
@@ -2896,27 +2896,31 @@ export const DocumentsPage: React.FC = () => {
         return t.resolvedAt ? new Date(t.resolvedAt).toLocaleString() : '';
       case 'closedAt':
         return t.closedAt ? new Date(t.closedAt).toLocaleString() : '';
-      case 'firstResponseTime': {
-        const secs =
-          t.firstResponseTimeSeconds !== null && t.firstResponseTimeSeconds !== undefined
-            ? Number(t.firstResponseTimeSeconds)
-            : t.firstResponseTimeMinutes !== null && t.firstResponseTimeMinutes !== undefined
-              ? Number(t.firstResponseTimeMinutes) * 60
-              : null;
-        if (secs === null || Number.isNaN(secs)) return '';
-        const s = Math.max(0, Math.round(secs));
-        return `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
-      }
+      case 'firstResponseTime':
       case 'resolutionTime': {
-        const secs =
-          t.resolutionTimeSeconds !== null && t.resolutionTimeSeconds !== undefined
-            ? Number(t.resolutionTimeSeconds)
+        const isFirstResp = colId === 'firstResponseTime';
+        const rawMins = isFirstResp
+          ? t.firstResponseTimeSeconds !== null && t.firstResponseTimeSeconds !== undefined
+            ? Number(t.firstResponseTimeSeconds) / 60
+            : t.firstResponseTimeMinutes !== null && t.firstResponseTimeMinutes !== undefined
+              ? Number(t.firstResponseTimeMinutes)
+              : null
+          : t.resolutionTimeSeconds !== null && t.resolutionTimeSeconds !== undefined
+            ? Number(t.resolutionTimeSeconds) / 60
             : t.resolutionTimeHours !== null && t.resolutionTimeHours !== undefined
-              ? Number(t.resolutionTimeHours) * 3600
+              ? Number(t.resolutionTimeHours) * 60
               : null;
-        if (secs === null || Number.isNaN(secs)) return '';
-        const s = Math.max(0, Math.round(secs));
-        return `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+        if (rawMins === null || Number.isNaN(rawMins)) return '';
+        const totalMins = Math.max(0, Math.round(rawMins));
+        if (totalMins === 0) return '0 mins';
+        const days = Math.floor(totalMins / 1440);
+        const hrs = Math.floor((totalMins % 1440) / 60);
+        const mins = totalMins % 60;
+        const parts: string[] = [];
+        if (days > 0) parts.push(`${days} ${days === 1 ? 'day' : 'days'}`);
+        if (hrs > 0) parts.push(`${hrs} ${hrs === 1 ? 'hr' : 'hrs'}`);
+        if (mins > 0) parts.push(`${mins} ${mins === 1 ? 'min' : 'mins'}`);
+        return parts.join(' ');
       }
       case 'rootCause':
         return cleanPlainText(t.rootCause);
@@ -2934,8 +2938,9 @@ export const DocumentsPage: React.FC = () => {
     customParams?: Record<string, string>,
     onProgress?: (progress: { loaded: number; total: number; percent: number; statusText: string }) => void,
   ) => {
+    const PAGE_SIZE = 500;
     const baseParams = new URLSearchParams();
-    baseParams.set('pageSize', '100');
+    baseParams.set('pageSize', String(PAGE_SIZE));
 
     if (customParams) {
       Object.entries(customParams).forEach(([k, v]) => {
@@ -2971,7 +2976,7 @@ export const DocumentsPage: React.FC = () => {
     const firstRes = await ApiClient.get(`/tickets?${p1Params.toString()}`);
     const firstItems = firstRes?.tickets || firstRes?.items || firstRes?.data || (Array.isArray(firstRes) ? firstRes : []);
     const totalRecords = typeof firstRes?.total === 'number' ? firstRes.total : firstItems.length;
-    const totalPages = Math.min(500, Math.ceil(totalRecords / 100)); // Supports up to 50,000 records
+    const totalPages = Math.min(100, Math.ceil(totalRecords / PAGE_SIZE)); // Supports up to 50,000 records
 
     if (totalPages <= 1 || firstItems.length === 0) {
       if (onProgress) {
@@ -2994,13 +2999,13 @@ export const DocumentsPage: React.FC = () => {
       });
     }
 
-    // Step 2: Parallel batch retrieval (8 concurrent lanes for instant ~300ms loading)
+    // Step 2: Parallel batch retrieval (6 concurrent lanes matches browser HTTP limit & avoids HDD seek thrashing)
     const remainingPages: number[] = [];
     for (let p = 2; p <= totalPages; p++) {
       remainingPages.push(p);
     }
 
-    const CONCURRENCY = 8;
+    const CONCURRENCY = 6;
     for (let i = 0; i < remainingPages.length; i += CONCURRENCY) {
       const batch = remainingPages.slice(i, i + CONCURRENCY);
       const batchPromises = batch.map(async (pageNum) => {
@@ -4991,18 +4996,6 @@ export const DocumentsPage: React.FC = () => {
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                       <span style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)' }}>
                         Streaming Dataset into Viewer
-                      </span>
-                      <span
-                        style={{
-                          fontSize: '11px',
-                          fontWeight: 650,
-                          padding: '2px 8px',
-                          borderRadius: '10px',
-                          backgroundColor: 'rgba(37, 99, 235, 0.1)',
-                          color: 'var(--primary, #2563eb)',
-                        }}
-                      >
-                        ⚡ 8x Parallel Lanes
                       </span>
                     </div>
                     <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--primary, #2563eb)' }}>
