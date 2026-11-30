@@ -1455,7 +1455,11 @@ export class TicketService {
               name: ticket.requester.fullName,
             },
             ...(sanitizedCc.length > 0 ? { cc: sanitizedCc } : {}),
-            subject: buildTicketSubject(ticket.number, ticket.subject),
+            subject: buildTicketSubject(
+              ticket.number,
+              ticket.subject,
+              Boolean((ticket.customFields as Record<string, any> | null)?.emailMessageId),
+            ),
             text: emailText,
             html: emailHtml,
             tag: 'ticket.reply',
@@ -4108,7 +4112,7 @@ export class TicketService {
         message: {
           to: { email: senderEmail, name: recipientDisplayName },
           ...(cleanNewTicketCc.length > 0 ? { cc: cleanNewTicketCc } : {}),
-          subject: buildTicketSubject(created.number, created.subject),
+          subject: buildTicketSubject(created.number, created.subject, true),
           text: `Hello ${recipientDisplayName},\n\nWe have received your support request regarding "${created.subject}" (Ticket #${created.number}). Our team is actively reviewing it and will get back to you shortly.\n\nYou can reply directly to this email at any time to provide additional details.\n\nBest regards,\nSupport Team`,
           html,
           tag: 'ticket.created_ack',
@@ -4870,9 +4874,16 @@ export function stripSubjectPrefixes(subject: string): string {
     .trim();
 }
 
-export function buildTicketSubject(ticketNumber: string, originalSubject: string): string {
-  const clean = stripSubjectPrefixes(originalSubject);
-  return `Re: [Ticket #${ticketNumber}] ${clean || 'Support Request'}`;
+export function buildTicketSubject(
+  ticketNumber: string,
+  originalSubject: string,
+  preserveOriginalSubject = false,
+): string {
+  const clean = stripSubjectPrefixes(originalSubject) || 'Support Request';
+  if (preserveOriginalSubject) {
+    return `Re: ${clean}`;
+  }
+  return `Re: [Ticket #${ticketNumber}] ${clean}`;
 }
 
 export function cleanClipboardFragments(text: string | null | undefined): string {

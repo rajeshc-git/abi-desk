@@ -55,7 +55,10 @@ describe('Outbound Email Threading & Serialization (Acme dummy org)', () => {
     } as any;
 
     const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn() } as any;
-    const subject = buildTicketSubject('ACME-1001', 'Test 1');
+    const subject = buildTicketSubject('ACME-1001', 'Test 1', true);
+    expect(buildTicketSubject('ACME-2001', 'Widget Issue', false)).toBe(
+      'Re: [Ticket #ACME-2001] Widget Issue',
+    );
 
     // Fire ack, reply (with CC), and resolved back-to-back without awaiting
     sendThreadedTicketMail({
@@ -68,6 +71,7 @@ describe('Outbound Email Threading & Serialization (Acme dummy org)', () => {
         to: { email: 'alice@acme.test', name: 'Alice' },
         subject,
         text: 'Ack',
+        html: '<p>Ack</p>',
         tag: 'ticket.created_ack',
       },
       errorLogMessage: 'ack failed',
@@ -84,6 +88,7 @@ describe('Outbound Email Threading & Serialization (Acme dummy org)', () => {
         cc: ['lead@acme.test'],
         subject,
         text: 'Check the trail mail and do the needful',
+        html: '<p>Check the trail mail and do the needful</p>',
         tag: 'ticket.reply',
       },
       extraCustomFieldsOnPersist: { emailCc: ['lead@acme.test'] },
@@ -101,6 +106,7 @@ describe('Outbound Email Threading & Serialization (Acme dummy org)', () => {
         cc: ['lead@acme.test'],
         subject,
         text: 'Ticket Resolved',
+        html: '<p>Ticket Resolved</p>',
         tag: 'ticket.status_resolved',
       },
       errorLogMessage: 'resolved failed',
@@ -117,17 +123,17 @@ describe('Outbound Email Threading & Serialization (Acme dummy org)', () => {
 
     // Every email shares the exact same subject and builds an unbroken References chain
     expect(sentPayloads[0]).toMatchObject({
-      subject: 'Re: [Ticket #ACME-1001] Test 1',
+      subject: 'Re: Test 1',
       inReplyTo: '<cust-1@acme.test>',
       references: ['<cust-1@acme.test>'],
     });
     expect(sentPayloads[1]).toMatchObject({
-      subject: 'Re: [Ticket #ACME-1001] Test 1',
+      subject: 'Re: Test 1',
       inReplyTo: '<ack-1@desk.test>',
       references: ['<cust-1@acme.test>', '<ack-1@desk.test>'],
     });
     expect(sentPayloads[2]).toMatchObject({
-      subject: 'Re: [Ticket #ACME-1001] Test 1',
+      subject: 'Re: Test 1',
       inReplyTo: '<reply-1@desk.test>',
       references: ['<cust-1@acme.test>', '<ack-1@desk.test>', '<reply-1@desk.test>'],
     });
@@ -190,6 +196,7 @@ describe('Outbound Email Threading & Serialization (Acme dummy org)', () => {
         to: { email: 'bob@acme.test', name: 'Bob' },
         subject: 'Re: [Ticket #ACME-1002] Outage',
         text: 'Reply',
+        html: '<p>Reply</p>',
         tag: 'ticket.reply',
       },
       errorLogMessage: 'reply failed',
@@ -205,6 +212,7 @@ describe('Outbound Email Threading & Serialization (Acme dummy org)', () => {
         to: { email: 'bob@acme.test', name: 'Bob' },
         subject: 'Re: [Ticket #ACME-1002] Outage',
         text: 'Resolved',
+        html: '<p>Resolved</p>',
         tag: 'ticket.status_resolved',
       },
       errorLogMessage: 'resolved failed',

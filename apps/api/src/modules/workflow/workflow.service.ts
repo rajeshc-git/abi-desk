@@ -871,8 +871,12 @@ export class WorkflowService {
         return;
       }
 
-      const subject = buildTicketSubject(ticket.number, ticket.subject);
       const customFields = (ticket.customFields as Record<string, any>) || {};
+      const subject = buildTicketSubject(
+        ticket.number,
+        ticket.subject,
+        Boolean(customFields.emailMessageId),
+      );
       const rawCc: string[] = Array.isArray(customFields.emailCc) ? customFields.emailCc : [];
       const requesterEmail = ticket.requester?.email?.toLowerCase().trim();
       const ccRecipients = rawCc.filter((c) => c && typeof c === 'string' && c.toLowerCase().trim() !== requesterEmail);
