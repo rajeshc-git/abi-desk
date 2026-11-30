@@ -44,6 +44,12 @@ export interface CaseRefContext {
   sourceCookie: string;
 }
 
+export interface GroupTenantContext {
+  tenantId: string;
+  sourceCookie: 'selected_mappedTenantId';
+  urlType: 'Group';
+}
+
 export class WidgetUI {
   private config: WidgetConfig;
   private rootEl: HTMLElement;
@@ -76,9 +82,10 @@ export class WidgetUI {
     priority: 'NORMAL',
   };
 
-  // Case Reference (PreAuth / Claims) Real-time Watcher State
+  // Case Reference (PreAuth / Claims) & Group Tenant Real-time Watcher State
   private caseRefWatcherTimer: ReturnType<typeof setInterval> | null = null;
   private lastSyncedCaseKey: string | null = null;
+  private lastSyncedTenantKey: string | null = null;
 
 
   // Widget OTP Verification properties
@@ -178,6 +185,12 @@ export class WidgetUI {
     }
   }
 
+  private getCookie(name: string): string | null {
+    if (typeof document === 'undefined') return null;
+    const match = document.cookie.match(new RegExp('(?:^|;\\s*)' + name + '=([^;]*)'));
+    return match && match[1] ? decodeURIComponent(match[1].trim()) : null;
+  }
+
   /**
    * Resolves whether the host page is on a PreAuth or Claims screen,
    * extracts the corresponding cookie (PreAuthClaimID or claimRefId),
@@ -188,14 +201,9 @@ export class WidgetUI {
 
     const hash = (window.location.hash || '').toLowerCase();
 
-    const getCookie = (name: string): string | null => {
-      const match = document.cookie.match(new RegExp('(?:^|;\\s*)' + name + '=([^;]*)'));
-      return match && match[1] ? decodeURIComponent(match[1].trim()) : null;
-    };
-
     // 1. Strict Route Check: PreAuth pages only
     if (hash.includes('/case_edit') || hash.includes('/case_details')) {
-      const preAuthId = getCookie('PreAuthClaimID');
+      const preAuthId = this.getCookie('PreAuthClaimID');
       if (preAuthId) {
         return {
           caseRefNumber: preAuthId,
@@ -207,7 +215,7 @@ export class WidgetUI {
 
     // 2. Strict Route Check: Claims pages only
     if (hash.includes('/editclaim') || hash.includes('/viewclaim')) {
-      const claimId = getCookie('claimRefId');
+      const claimId = this.getCookie('claimRefId');
       if (claimId) {
         return {
           caseRefNumber: claimId,
@@ -219,6 +227,30 @@ export class WidgetUI {
 
     // Any other URL / route: Strictly DO NOT auto-fetch from cookies
     return null;
+  }
+
+  /**
+   * For Group URLs (path or hash containing /group), reads the
+   * selected_mappedTenantId cookie so the active tenant ID is captured
+   * in the ticket description and metadata. Individual URLs already carry
+   * tenant identity in the URL, so no cookie lookup is performed there.
+   */
+  private resolveGroupTenantContext(): GroupTenantContext | null {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return null;
+
+    const pathname = (window.location.pathname || '').toLowerCase();
+    const hash = (window.location.hash || '').toLowerCase();
+    const isGroupUrl = pathname.includes('/group') || hash.includes('/group');
+    if (!isGroupUrl) return null;
+
+    const tenantId = this.getCookie('selected_mappedTenantId');
+    if (!tenantId) return null;
+
+    return {
+      tenantId,
+      sourceCookie: 'selected_mappedTenantId',
+      urlType: 'Group',
+    };
   }
 
   private setupHostNavigationListeners() {
@@ -269,39 +301,56 @@ export class WidgetUI {
     const caseContext = this.resolveCaseRefNumber();
     const currentKey = caseContext ? `${caseContext.moduleType}:${caseContext.caseRefNumber}` : '';
 
-    if (currentKey === this.lastSyncedCaseKey) return;
-    this.lastSyncedCaseKey = currentKey;
+    if (currentKey !== this.lastSyncedCaseKey) {
+      this.lastSyncedCaseKey = currentKey;
 
-    const subjectBadge = this.shadow.querySelector('#abi-subject-case-badge') as HTMLElement | null;
-    const subjectText = this.shadow.querySelector('#abi-subject-case-text') as HTMLElement | null;
-    const descBadge = this.shadow.querySelector('#abi-desc-case-badge') as HTMLElement | null;
-    const subjectInput = this.shadow.querySelector('#abi-ticket-subject') as HTMLInputElement | null;
+      const subjectBadge = this.shadow.querySelector('#abi-subject-case-badge') as HTMLElement | null;
+      const subjectText = this.shadow.querySelector('#abi-subject-case-text') as HTMLElement | null;
+      const descBadge = this.shadow.querySelector('#abi-desc-case-badge') as HTMLElement | null;
+      const subjectInput = this.shadow.querySelector('#abi-ticket-subject') as HTMLInputElement | null;
 
-    const caseTagRegex = /^\[(PreAuth|Claim|Case\s*Ref)[^\]]*\]\s*/i;
+      const caseTagRegex = /^\[(PreAuth|Claim|Case\s*Ref)[^\]]*\]\s*/i;
 
-    if (caseContext) {
-      if (subjectBadge && subjectText) {
-        subjectText.textContent = `Case Ref: #${caseContext.caseRefNumber}`;
-        subjectBadge.title = `${caseContext.sourceCookie}: ${caseContext.caseRefNumber}`;
-        subjectBadge.style.display = 'inline-flex';
+      if (caseContext) {
+        if (subjectBadge && subjectText) {
+          subjectText.textContent = `Case Ref: #${caseContext.caseRefNumber}`;
+          subjectBadge.title = `${caseContext.sourceCookie}: ${caseContext.caseRefNumber}`;
+          subjectBadge.style.display = 'inline-flex';
+        }
+
+        if (descBadge) {
+          descBadge.textContent = `Auto-attaching Case Ref #${caseContext.caseRefNumber}`;
+          descBadge.style.display = 'inline-block';
+        }
+
+        // Keep user input clean (remove any auto-inserted bracket tags so subject is not duplicated)
+        if (subjectInput && caseTagRegex.test(subjectInput.value)) {
+          subjectInput.value = subjectInput.value.replace(caseTagRegex, '');
+          this.ticketDraft.subject = subjectInput.value;
+        }
+      } else {
+        if (subjectBadge) subjectBadge.style.display = 'none';
+        if (descBadge) descBadge.style.display = 'none';
+        if (subjectInput && caseTagRegex.test(subjectInput.value)) {
+          subjectInput.value = subjectInput.value.replace(caseTagRegex, '');
+          this.ticketDraft.subject = subjectInput.value;
+        }
       }
+    }
 
-      if (descBadge) {
-        descBadge.textContent = `Auto-attaching Case Ref #${caseContext.caseRefNumber}`;
-        descBadge.style.display = 'inline-block';
-      }
-
-      // Keep user input clean (remove any auto-inserted bracket tags so subject is not duplicated)
-      if (subjectInput && caseTagRegex.test(subjectInput.value)) {
-        subjectInput.value = subjectInput.value.replace(caseTagRegex, '');
-        this.ticketDraft.subject = subjectInput.value;
-      }
-    } else {
-      if (subjectBadge) subjectBadge.style.display = 'none';
-      if (descBadge) descBadge.style.display = 'none';
-      if (subjectInput && caseTagRegex.test(subjectInput.value)) {
-        subjectInput.value = subjectInput.value.replace(caseTagRegex, '');
-        this.ticketDraft.subject = subjectInput.value;
+    const tenantContext = this.resolveGroupTenantContext();
+    const currentTenantKey = tenantContext ? `${tenantContext.urlType}:${tenantContext.tenantId}` : '';
+    if (currentTenantKey !== this.lastSyncedTenantKey) {
+      this.lastSyncedTenantKey = currentTenantKey;
+      const tenantBadge = this.shadow.querySelector('#abi-desc-tenant-badge') as HTMLElement | null;
+      if (tenantBadge) {
+        if (tenantContext) {
+          tenantBadge.textContent = `Tenant ID: ${tenantContext.tenantId}`;
+          tenantBadge.title = `${tenantContext.sourceCookie}: ${tenantContext.tenantId}`;
+          tenantBadge.style.display = 'inline-block';
+        } else {
+          tenantBadge.style.display = 'none';
+        }
       }
     }
   }
@@ -506,6 +555,8 @@ export class WidgetUI {
 
     const caseContext = this.resolveCaseRefNumber();
     this.lastSyncedCaseKey = caseContext ? `${caseContext.moduleType}:${caseContext.caseRefNumber}` : '';
+    const tenantContext = this.resolveGroupTenantContext();
+    this.lastSyncedTenantKey = tenantContext ? `${tenantContext.urlType}:${tenantContext.tenantId}` : '';
     // Strip any auto-inserted bracket tags so the subject text box remains clean
     this.ticketDraft.subject = this.ticketDraft.subject
       .replace(/^\[(PreAuth|Claim|Case\s*Ref)[^\]]*\]\s*/i, '')
@@ -556,15 +607,24 @@ export class WidgetUI {
         <input type="hidden" id="abi-ticket-product" value="${this.escapeHtml(selectedProd)}" />
 
         <div class="abi-form-group">
-          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; gap: 6px; flex-wrap: wrap;">
             <label class="abi-label" style="margin: 0;">Description</label>
-            <span
-              id="abi-desc-case-badge"
-              style="display: ${caseContext ? 'inline-block' : 'none'}; font-size: 11px; font-weight: 600; color: #15803d; background: #f0fdf4; border: 1px solid #bbf7d0; padding: 2px 7px; border-radius: 4px;"
-              title="This caseRefNumber will automatically attach to your ticket"
-            >
-              ${caseContext ? `Auto-attaching Case Ref #${this.escapeHtml(caseContext.caseRefNumber)}` : ''}
-            </span>
+            <div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap;">
+              <span
+                id="abi-desc-case-badge"
+                style="display: ${caseContext ? 'inline-block' : 'none'}; font-size: 11px; font-weight: 600; color: #15803d; background: #f0fdf4; border: 1px solid #bbf7d0; padding: 2px 7px; border-radius: 4px;"
+                title="This caseRefNumber will automatically attach to your ticket"
+              >
+                ${caseContext ? `Auto-attaching Case Ref #${this.escapeHtml(caseContext.caseRefNumber)}` : ''}
+              </span>
+              <span
+                id="abi-desc-tenant-badge"
+                style="display: ${tenantContext ? 'inline-block' : 'none'}; font-size: 11px; font-weight: 600; color: #0369a1; background: #f0f9ff; border: 1px solid #bae6fd; padding: 2px 7px; border-radius: 4px;"
+                title="${tenantContext ? `${tenantContext.sourceCookie}: ${tenantContext.tenantId}` : ''}"
+              >
+                ${tenantContext ? `Tenant ID: ${this.escapeHtml(tenantContext.tenantId)}` : ''}
+              </span>
+            </div>
           </div>
           <textarea
             class="abi-textarea"
@@ -3065,6 +3125,8 @@ export class WidgetUI {
 
     // Resolve PreAuth or Claim case reference from host cookies and URL fragment
     const caseContext = this.resolveCaseRefNumber();
+    // Resolve Group Tenant ID from selected_mappedTenantId cookie on /Group URLs
+    const tenantContext = this.resolveGroupTenantContext();
 
     // Strip any bracket tags if user had any, ensuring clean subject
     const cleanUserSubject = subjectValue
@@ -3078,6 +3140,11 @@ export class WidgetUI {
     let finalDesc = descValue.trim();
     if (caseContext && !finalDesc.includes(`Case Ref Number: ${caseContext.caseRefNumber}`)) {
       finalDesc = `${finalDesc}\n\n---\n📌 Case Ref Number: ${caseContext.caseRefNumber}`;
+    }
+    if (tenantContext && !finalDesc.includes(`Tenant ID: ${tenantContext.tenantId}`)) {
+      finalDesc = finalDesc.includes('\n\n---\n')
+        ? `${finalDesc}\n🏥 Tenant ID: ${tenantContext.tenantId}`
+        : `${finalDesc}\n\n---\n🏥 Tenant ID: ${tenantContext.tenantId}`;
     }
 
     const payload = {
@@ -3094,6 +3161,13 @@ export class WidgetUI {
               sourceCookie: caseContext.sourceCookie,
             }
           : {}),
+        ...(tenantContext
+          ? {
+              mappedTenantId: tenantContext.tenantId,
+              tenantSourceCookie: tenantContext.sourceCookie,
+              urlType: tenantContext.urlType,
+            }
+          : {}),
       },
       channel: 'WIDGET',
       type: 'INCIDENT',
@@ -3104,6 +3178,13 @@ export class WidgetUI {
               caseRefNumber: caseContext.caseRefNumber,
               moduleType: caseContext.moduleType,
               sourceCookie: caseContext.sourceCookie,
+            }
+          : {}),
+        ...(tenantContext
+          ? {
+              mappedTenantId: tenantContext.tenantId,
+              tenantSourceCookie: tenantContext.sourceCookie,
+              urlType: tenantContext.urlType,
             }
           : {}),
         consoleLogs,
@@ -3287,6 +3368,7 @@ export class WidgetUI {
     };
 
     const caseContext = this.resolveCaseRefNumber();
+    const tenantContext = this.resolveGroupTenantContext();
     const chatSubject = caseContext
       ? `Live Chat [Case Ref: #${caseContext.caseRefNumber}]`
       : 'Live Chat Support';
@@ -3301,6 +3383,26 @@ export class WidgetUI {
       formattedInitialMessage = `[Case Ref: #${caseContext.caseRefNumber}] ${cleanMsg}`;
     }
 
+    const chatCustomFields =
+      caseContext || tenantContext
+        ? {
+            ...(caseContext
+              ? {
+                  caseRefNumber: caseContext.caseRefNumber,
+                  moduleType: caseContext.moduleType,
+                  sourceCookie: caseContext.sourceCookie,
+                }
+              : {}),
+            ...(tenantContext
+              ? {
+                  mappedTenantId: tenantContext.tenantId,
+                  tenantSourceCookie: tenantContext.sourceCookie,
+                  urlType: tenantContext.urlType,
+                }
+              : {}),
+          }
+        : undefined;
+
     const res = await fetch(`${this.config.apiUrl}/api/v1/chat/conversations`, {
       method: 'POST',
       headers,
@@ -3308,13 +3410,7 @@ export class WidgetUI {
         subject: chatSubject,
         initialMessage: formattedInitialMessage,
         pageUrl: window.location.href,
-        customFields: caseContext
-          ? {
-              caseRefNumber: caseContext.caseRefNumber,
-              moduleType: caseContext.moduleType,
-              sourceCookie: caseContext.sourceCookie,
-            }
-          : undefined,
+        customFields: chatCustomFields,
       }),
     });
 

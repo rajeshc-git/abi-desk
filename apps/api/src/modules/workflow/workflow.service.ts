@@ -21,8 +21,7 @@ import { SlaService } from '../sla/sla.service';
 import {
   TicketService,
   buildTicketSubject,
-  extractEmailThreading,
-  recordOutboundMessageId,
+  sendThreadedTicketMail,
 } from '../tickets/ticket.service';
 import { MailService } from '../../infra/mail/mail.service';
 import { StorageService } from '../../infra/storage/storage.service';
@@ -873,7 +872,6 @@ export class WorkflowService {
       }
 
       const subject = buildTicketSubject(ticket.number, ticket.subject);
-      const { inReplyTo, references } = extractEmailThreading(ticket);
       const customFields = (ticket.customFields as Record<string, any>) || {};
       const rawCc: string[] = Array.isArray(customFields.emailCc) ? customFields.emailCc : [];
       const requesterEmail = ticket.requester?.email?.toLowerCase().trim();
@@ -916,28 +914,22 @@ export class WorkflowService {
         updateToken,
       });
 
-      this.mailService.sendTicketMail({
-        to: { email: ticket.requester.email, name: ticket.requester.fullName },
-        ...(ccRecipients.length > 0 ? { cc: ccRecipients } : {}),
-        subject,
-        text: `${title}\n\nHello ${ticket.requester.fullName},\n\n${message.replace(/<[^>]+>/g, '')}\n\n${cleanComment ? `Note: ${cleanComment}\n\n` : ''}Ticket: #${ticket.number} - ${ticket.subject}\nStatus: ${toStatus} (${updateTimestamp})\n\nYou can reply directly to this email at any time to communicate with our team.\n\nBest regards,\n${brandName}`,
-        html,
-        tag: `ticket.status_${toStatus.toLowerCase()}`,
-        ...(inReplyTo ? { inReplyTo } : {}),
-        ...(references && references.length > 0 ? { references } : {}),
-        ...(outboundAttachments && outboundAttachments.length > 0 ? { attachments: outboundAttachments } : {}),
-      }, ticket.channel)
-      .then(async (sendRes) => {
-        if (sendRes?.messageId) {
-          const updatedCustom = recordOutboundMessageId(ticket.customFields, sendRes.messageId);
-          await this.prisma.client.ticket.update({
-            where: { id: ticketId },
-            data: { customFields: updatedCustom },
-          }).catch(() => {});
-        }
-      })
-      .catch((err) => {
-        this.logger.error({ err, ticketId }, 'Failed to send status update email');
+      sendThreadedTicketMail({
+        ticketId,
+        prismaClient: this.prisma.client,
+        mailService: this.mailService,
+        logger: this.logger,
+        channel: ticket.channel,
+        message: {
+          to: { email: ticket.requester.email, name: ticket.requester.fullName },
+          ...(ccRecipients.length > 0 ? { cc: ccRecipients } : {}),
+          subject,
+          text: `${title}\n\nHello ${ticket.requester.fullName},\n\n${message.replace(/<[^>]+>/g, '')}\n\n${cleanComment ? `Note: ${cleanComment}\n\n` : ''}Ticket: #${ticket.number} - ${ticket.subject}\nStatus: ${toStatus} (${updateTimestamp})\n\nYou can reply directly to this email at any time to communicate with our team.\n\nBest regards,\n${brandName}`,
+          html,
+          tag: `ticket.status_${toStatus.toLowerCase()}`,
+          ...(outboundAttachments && outboundAttachments.length > 0 ? { attachments: outboundAttachments } : {}),
+        },
+        errorLogMessage: 'Failed to send status update email',
       });
     } catch (err) {
       this.logger.error({ err, ticketId }, 'Failed to send status update email');

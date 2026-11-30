@@ -130,8 +130,8 @@ const AVAILABLE_COLUMNS: ColumnDef[] = [
   { id: 'createdAt', label: 'Created Date & Time', category: 'metrics', default: true },
   { id: 'resolvedAt', label: 'Resolved Date & Time', category: 'metrics', default: true },
   { id: 'closedAt', label: 'Closed Date & Time', category: 'metrics', default: true },
-  { id: 'firstResponseTime', label: 'First Response (Mins)', category: 'metrics', default: true },
-  { id: 'resolutionTime', label: 'Resolution Time (Hours)', category: 'metrics', default: true },
+  { id: 'firstResponseTime', label: 'First Response (HH:MM:SS)', category: 'metrics', default: true },
+  { id: 'resolutionTime', label: 'Resolution Time (HH:MM:SS)', category: 'metrics', default: true },
 
   // Content & Analysis
   { id: 'rootCause', label: 'Root Cause Analysis', category: 'content', default: true },
@@ -2896,10 +2896,28 @@ export const DocumentsPage: React.FC = () => {
         return t.resolvedAt ? new Date(t.resolvedAt).toLocaleString() : '';
       case 'closedAt':
         return t.closedAt ? new Date(t.closedAt).toLocaleString() : '';
-      case 'firstResponseTime':
-        return t.firstResponseTimeMinutes ? `${t.firstResponseTimeMinutes} mins` : '';
-      case 'resolutionTime':
-        return t.resolutionTimeHours ? `${t.resolutionTimeHours} hrs` : '';
+      case 'firstResponseTime': {
+        const secs =
+          t.firstResponseTimeSeconds !== null && t.firstResponseTimeSeconds !== undefined
+            ? Number(t.firstResponseTimeSeconds)
+            : t.firstResponseTimeMinutes !== null && t.firstResponseTimeMinutes !== undefined
+              ? Number(t.firstResponseTimeMinutes) * 60
+              : null;
+        if (secs === null || Number.isNaN(secs)) return '';
+        const s = Math.max(0, Math.round(secs));
+        return `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+      }
+      case 'resolutionTime': {
+        const secs =
+          t.resolutionTimeSeconds !== null && t.resolutionTimeSeconds !== undefined
+            ? Number(t.resolutionTimeSeconds)
+            : t.resolutionTimeHours !== null && t.resolutionTimeHours !== undefined
+              ? Number(t.resolutionTimeHours) * 3600
+              : null;
+        if (secs === null || Number.isNaN(secs)) return '';
+        const s = Math.max(0, Math.round(secs));
+        return `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+      }
       case 'rootCause':
         return cleanPlainText(t.rootCause);
       case 'capaNotes':

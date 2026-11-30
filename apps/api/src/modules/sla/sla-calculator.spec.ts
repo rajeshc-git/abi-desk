@@ -65,4 +65,64 @@ describe('SlaCalculator', () => {
 
     expect(dueAt.toISOString()).toBe('2026-08-11T12:30:00.000Z'); // Tuesday Aug 11, 12:30 UTC
   });
+
+  it('deducts paused statuses from First Response business duration while continuing across assignments', () => {
+    const businessHours: BusinessHoursDefinition = {
+      timezone: 'UTC',
+      isAlwaysOpen: false,
+      days: [{ weekday: 1, startMinute: 540, endMinute: 1020 }], // Monday 09:00-17:00 UTC
+    };
+
+    const createdAt = new Date('2026-08-10T10:00:00.000Z');
+    const firstResponseAt = new Date('2026-08-10T11:30:00.000Z');
+    const mins = SlaCalculator.calculateActiveBusinessMinutes({
+      createdAt,
+      endAt: firstResponseAt,
+      businessHours,
+      statusEvents: [
+        { fromValue: 'NEW', toValue: 'OPEN', createdAt: new Date('2026-08-10T10:05:00.000Z') },
+        { fromValue: 'OPEN', toValue: 'PENDING_CUSTOMER', createdAt: new Date('2026-08-10T10:15:00.000Z') },
+        { fromValue: 'PENDING_CUSTOMER', toValue: 'ESCALATED_L2', createdAt: new Date('2026-08-10T11:15:00.000Z') },
+      ],
+    });
+
+    // 10:00->10:15 (15m active) + 10:15->11:15 (60m paused) + 11:15->11:30 (15m active) = 30m
+    expect(mins).toBe(30);
+  });
+
+  it('deducts repeated pauses and Resolved-to-Reopened duration from Resolution Time', () => {
+    const businessHours: BusinessHoursDefinition = {
+      timezone: 'UTC',
+      isAlwaysOpen: false,
+      days: [
+        { weekday: 5, startMinute: 540, endMinute: 1020 }, // Friday 09:00-17:00
+        { weekday: 1, startMinute: 540, endMinute: 1020 }, // Monday 09:00-17:00
+      ],
+    };
+
+    // Friday 15:00 -> Monday 12:00
+    const createdAt = new Date('2026-08-07T15:00:00.000Z');
+    const finalResolvedAt = new Date('2026-08-10T12:00:00.000Z');
+
+    const mins = SlaCalculator.calculateActiveBusinessMinutes({
+      createdAt,
+      endAt: finalResolvedAt,
+      businessHours,
+      statusEvents: [
+        // Active Fri 15:00 -> Fri 16:00 (60m)
+        { fromValue: 'NEW', toValue: 'ON_HOLD', createdAt: new Date('2026-08-07T16:00:00.000Z') },
+        // Paused Fri 16:00 -> Mon 09:30 (weekend skipped, 30m Mon paused)
+        { fromValue: 'ON_HOLD', toValue: 'IN_DEVELOPMENT', createdAt: new Date('2026-08-10T09:30:00.000Z') },
+        // Active Mon 09:30 -> Mon 10:30 (60m)
+        { fromValue: 'IN_DEVELOPMENT', toValue: 'RESOLVED', createdAt: new Date('2026-08-10T10:30:00.000Z') },
+        // Resolved-to-Reopened Mon 10:30 -> Mon 11:15 (45m excluded)
+        { fromValue: 'RESOLVED', toValue: 'REOPENED', createdAt: new Date('2026-08-10T11:15:00.000Z') },
+        // Active Mon 11:15 -> Mon 12:00 (45m)
+        { fromValue: 'REOPENED', toValue: 'RESOLVED', createdAt: new Date('2026-08-10T12:00:00.000Z') },
+      ],
+    });
+
+    // 60m + 60m + 45m = 165m (2.75 hrs)
+    expect(mins).toBe(165);
+  });
 });

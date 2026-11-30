@@ -14,6 +14,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { type AuthenticatedPrincipal } from '../auth/auth.types';
 import { MediaService } from '../media/media.service';
 import { MailService, isSystemRobotEmail, ABI_DESK_LOGO_BUFFER } from '../../infra/mail/mail.service';
+import { type MailMessage } from '../../infra/mail/mail.types';
 import {
   STICKMAN_RESOLVED_BUFFER,
   STICKMAN_CLOSED_BUFFER,
@@ -24,6 +25,7 @@ import {
 import { escapeHtml, formatRichTextForEmail, renderTicketNotificationEmail } from '../../infra/mail/mail.templates';
 import { StorageService } from '../../infra/storage/storage.service';
 import { SlaService } from '../sla/sla.service';
+import { SlaCalculator, type BusinessHoursDefinition } from '../sla/sla-calculator';
 import {
   ACTIVE_STATUSES,
   type AddCommentDto,
@@ -446,29 +448,21 @@ export class TicketService {
         updateToken,
       });
 
-      this.mailService
-        .sendTicketMail(
-          {
-            to: { email: senderEmail, name: senderName },
-            subject: buildTicketSubject(result.number, result.subject),
-            text: `Hello ${senderName},\n\nWe have received your support request regarding "${result.subject}" (Ticket #${result.number}). Our team is actively reviewing it and will get back to you shortly.\n\n${trackMessage}\n\nBest regards,\nSupport Team`,
-            html,
-            tag: 'ticket.created_ack',
-          },
-          isWidget ? 'WIDGET' : 'EMAIL',
-        )
-        .then(async (sendRes) => {
-          if (sendRes?.messageId) {
-            const updatedCustom = recordOutboundMessageId(result.customFields, sendRes.messageId);
-            await this.prisma.client.ticket.update({
-              where: { id: result.id },
-              data: { customFields: updatedCustom },
-            }).catch(() => { });
-          }
-        })
-        .catch((err) => {
-          this.logger.error({ err, ticketId: result.id }, 'Failed to send ticket creation ack email');
-        });
+      sendThreadedTicketMail({
+        ticketId: result.id,
+        prismaClient: this.prisma.client,
+        mailService: this.mailService,
+        logger: this.logger,
+        channel: isWidget ? 'WIDGET' : 'EMAIL',
+        message: {
+          to: { email: senderEmail, name: senderName },
+          subject: buildTicketSubject(result.number, result.subject),
+          text: `Hello ${senderName},\n\nWe have received your support request regarding "${result.subject}" (Ticket #${result.number}). Our team is actively reviewing it and will get back to you shortly.\n\n${trackMessage}\n\nBest regards,\nSupport Team`,
+          html,
+          tag: 'ticket.created_ack',
+        },
+        errorLogMessage: 'Failed to send ticket creation ack email',
+      });
     }
 
     return result;
@@ -642,6 +636,124 @@ export class TicketService {
   }
 
   /**
+   * Computes business-hours active First Response Time (mins) and Resolution Time (hours)
+   * per ticket, deducting paused statuses (On Hold, Pending Customer, Awaiting Confirmation)
+   * and Resolved/Closed -> Reopened durations.
+   */
+  private async attachTimeMetrics(tickets: any[]) {
+    if (!tickets || tickets.length === 0) return tickets;
+
+    const targetTicketIds = tickets
+      .filter((t) => t.firstResponseAt || t.resolvedAt || (t.status !== 'CANCELLED' && t.closedAt))
+      .map((t) => t.id);
+
+    if (targetTicketIds.length === 0) {
+      return tickets.map((t) => ({
+        ...t,
+        firstResponseTimeMinutes: null,
+        firstResponseTimeSeconds: null,
+        resolutionTimeHours: null,
+        resolutionTimeSeconds: null,
+      }));
+    }
+
+    const [bhRecord, statusEvents] = await Promise.all([
+      this.prisma.client.businessHours
+        .findFirst({
+          where: { isDefault: true },
+          include: { days: true, holidays: true },
+        })
+        .then(
+          (res) =>
+            res ??
+            this.prisma.client.businessHours.findFirst({
+              include: { days: true, holidays: true },
+            }),
+        ),
+      this.prisma.client.ticketEvent.findMany({
+        where: { ticketId: { in: targetTicketIds }, type: 'STATUS_CHANGED' },
+        orderBy: { createdAt: 'asc' },
+        select: { ticketId: true, fromValue: true, toValue: true, createdAt: true },
+      }),
+    ]);
+
+    const businessHours: BusinessHoursDefinition | null = bhRecord
+      ? {
+          timezone: bhRecord.timezone,
+          isAlwaysOpen: bhRecord.isAlwaysOpen,
+          days: bhRecord.days.map((d) => ({
+            weekday: d.weekday,
+            startMinute: d.startMinute,
+            endMinute: d.endMinute,
+          })),
+          holidays: bhRecord.holidays.map((h) => ({
+            date: h.date,
+            recursAnnually: h.recursAnnually,
+          })),
+        }
+      : null;
+
+    const eventsByTicketId = new Map<
+      string,
+      Array<{ fromValue?: string | null; toValue?: string | null; createdAt: Date }>
+    >();
+    for (const ev of statusEvents) {
+      const list = eventsByTicketId.get(ev.ticketId) ?? [];
+      list.push({ fromValue: ev.fromValue, toValue: ev.toValue, createdAt: ev.createdAt });
+      eventsByTicketId.set(ev.ticketId, list);
+    }
+
+    return tickets.map((t) => {
+      const events = eventsByTicketId.get(t.id) ?? [];
+      const createdAt = new Date(t.createdAt);
+
+      const firstResponseActiveMins = t.firstResponseAt
+        ? SlaCalculator.calculateActiveBusinessMinutes({
+            createdAt,
+            endAt: new Date(t.firstResponseAt),
+            statusEvents: events,
+            businessHours,
+          })
+        : null;
+
+      const firstResponseTimeMinutes =
+        firstResponseActiveMins !== null ? Math.round(firstResponseActiveMins) : null;
+      const firstResponseTimeSeconds =
+        firstResponseActiveMins !== null ? Math.round(firstResponseActiveMins * 60) : null;
+
+      const resolutionEnd = t.resolvedAt
+        ? new Date(t.resolvedAt)
+        : t.status !== 'CANCELLED' && t.closedAt
+          ? new Date(t.closedAt)
+          : null;
+
+      const resolutionActiveMins = resolutionEnd
+        ? SlaCalculator.calculateActiveBusinessMinutes({
+            createdAt,
+            endAt: resolutionEnd,
+            statusEvents: events,
+            businessHours,
+          })
+        : null;
+
+      const resolutionTimeHours =
+        resolutionActiveMins !== null
+          ? Math.round((resolutionActiveMins / 60) * 100) / 100
+          : null;
+      const resolutionTimeSeconds =
+        resolutionActiveMins !== null ? Math.round(resolutionActiveMins * 60) : null;
+
+      return {
+        ...t,
+        firstResponseTimeMinutes,
+        firstResponseTimeSeconds,
+        resolutionTimeHours,
+        resolutionTimeSeconds,
+      };
+    });
+  }
+
+  /**
    * Fast existence and permission check without joining heavy relations or diagnostic payloads.
    */
   async ensureTicketExistsAndScoped(principal: AuthenticatedPrincipal, ticketId: string) {
@@ -697,9 +809,10 @@ export class TicketService {
     ]);
 
     const ticketsWithCc = await this.attachCreationCc(tickets);
+    const enrichedTickets = await this.attachTimeMetrics(ticketsWithCc);
 
     return {
-      tickets: ticketsWithCc,
+      tickets: enrichedTickets,
       total,
       page: query.page,
       pageSize: query.pageSize,
@@ -1158,6 +1271,8 @@ export class TicketService {
       throw AppException.permissionDenied('You may only comment on your own tickets.');
     }
 
+    let pendingReplyMail: Parameters<typeof sendThreadedTicketMail>[0] | null = null;
+
     const comment = await this.prisma.run(async (tx) => {
       const cleanedBody = cleanClipboardFragments(dto.body);
       const created = await tx.ticketComment.create({
@@ -1328,37 +1443,27 @@ export class TicketService {
           outboundAttachments = loaded.filter((a): a is NonNullable<typeof a> => a !== null);
         }
 
-        const { inReplyTo, references } = extractEmailThreading(ticket);
-
-        this.mailService.sendTicketMail({
-          to: {
-            email: ticket.requester.email,
-            name: ticket.requester.fullName,
+        pendingReplyMail = {
+          ticketId,
+          prismaClient: this.prisma.client,
+          mailService: this.mailService,
+          logger: this.logger,
+          channel: ticket.channel,
+          message: {
+            to: {
+              email: ticket.requester.email,
+              name: ticket.requester.fullName,
+            },
+            ...(sanitizedCc.length > 0 ? { cc: sanitizedCc } : {}),
+            subject: buildTicketSubject(ticket.number, ticket.subject),
+            text: emailText,
+            html: emailHtml,
+            tag: 'ticket.reply',
+            ...(outboundAttachments && outboundAttachments.length > 0 ? { attachments: outboundAttachments } : {}),
           },
-          ...(sanitizedCc.length > 0 ? { cc: sanitizedCc } : {}),
-          subject: buildTicketSubject(ticket.number, ticket.subject),
-          text: emailText,
-          html: emailHtml,
-          tag: 'ticket.reply',
-          ...(inReplyTo ? { inReplyTo } : {}),
-          ...(references && references.length > 0 ? { references } : {}),
-          ...(outboundAttachments && outboundAttachments.length > 0 ? { attachments: outboundAttachments } : {}),
-        }, ticket.channel)
-          .then(async (sendRes) => {
-            if (sendRes?.messageId) {
-              let updatedCustom = recordOutboundMessageId(ticket.customFields, sendRes.messageId);
-              if (dto.cc !== undefined) {
-                updatedCustom = { ...updatedCustom, emailCc: sanitizedCc };
-              }
-              await this.prisma.client.ticket.update({
-                where: { id: ticketId },
-                data: { customFields: updatedCustom },
-              }).catch(() => { });
-            }
-          })
-          .catch((err) => {
-            this.logger.error({ err, ticketId }, 'Failed to send outbound reply email to customer');
-          });
+          ...(dto.cc !== undefined ? { extraCustomFieldsOnPersist: { emailCc: sanitizedCc } } : {}),
+          errorLogMessage: 'Failed to send outbound reply email to customer',
+        };
       }
 
       // =========================================================================
@@ -1572,6 +1677,10 @@ export class TicketService {
         cc: sanitizedCc,
       };
     });
+
+    if (pendingReplyMail) {
+      sendThreadedTicketMail(pendingReplyMail);
+    }
 
     await this.audit.record({
       action: dto.visibility === 'INTERNAL' ? 'ticket.note_added' : 'ticket.comment_added',
@@ -3329,9 +3438,10 @@ export class TicketService {
 
     const count = Number(total[0]?.count ?? 0);
     const ticketsWithCc = await this.attachCreationCc(tickets);
+    const enrichedTickets = await this.attachTimeMetrics(ticketsWithCc);
 
     return {
-      tickets: ticketsWithCc,
+      tickets: enrichedTickets,
       total: count,
       page: query.page,
       pageSize: query.pageSize,
@@ -3378,6 +3488,8 @@ export class TicketService {
       originalRecipient: origRecipient,
       mailboxHash: payload.mailboxHash,
     });
+
+    let pendingInboundAck: Parameters<typeof sendThreadedTicketMail>[0] | null = null;
 
     const ticket = await this.prisma.unsafeRawClient.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
@@ -3987,37 +4099,35 @@ export class TicketService {
         updateToken,
       });
 
-      // Send automated acknowledgment email to customer & CCs via ServiceDesk SMTP
-      this.mailService.sendTicketMail({
-        to: { email: senderEmail, name: recipientDisplayName },
-        ...(cleanNewTicketCc.length > 0 ? { cc: cleanNewTicketCc } : {}),
-        subject: buildTicketSubject(created.number, created.subject),
-        text: `Hello ${recipientDisplayName},\n\nWe have received your support request regarding "${created.subject}" (Ticket #${created.number}). Our team is actively reviewing it and will get back to you shortly.\n\nYou can reply directly to this email at any time to provide additional details.\n\nBest regards,\nSupport Team`,
-        html,
-        tag: 'ticket.created_ack',
-        ...(payload.messageId ? { inReplyTo: payload.messageId, references: [payload.messageId] } : {}),
-      }, 'EMAIL')
-        .then(async (sendRes) => {
-          if (sendRes?.messageId) {
-            const currentCustom = {
-              ...(autoOrg ? { organization: autoOrg } : {}),
-              ...(autoProd ? { product: autoProd } : {}),
-              ...(payload.messageId ? { emailMessageId: payload.messageId } : {}),
-              ...(cleanNewTicketCc.length > 0 ? { emailCc: cleanNewTicketCc } : {}),
-            };
-            const updatedCustom = recordOutboundMessageId(currentCustom, sendRes.messageId);
-            await this.prisma.unsafeRawClient.ticket.update({
-              where: { id: created.id },
-              data: { customFields: updatedCustom },
-            }).catch(() => { });
-          }
-        })
-        .catch((err) => {
-          this.logger.error({ err, ticketId: created.id }, 'Failed to send ticket creation ack email');
-        });
+      pendingInboundAck = {
+        ticketId: created.id,
+        prismaClient: this.prisma.unsafeRawClient,
+        mailService: this.mailService,
+        logger: this.logger,
+        channel: 'EMAIL',
+        message: {
+          to: { email: senderEmail, name: recipientDisplayName },
+          ...(cleanNewTicketCc.length > 0 ? { cc: cleanNewTicketCc } : {}),
+          subject: buildTicketSubject(created.number, created.subject),
+          text: `Hello ${recipientDisplayName},\n\nWe have received your support request regarding "${created.subject}" (Ticket #${created.number}). Our team is actively reviewing it and will get back to you shortly.\n\nYou can reply directly to this email at any time to provide additional details.\n\nBest regards,\nSupport Team`,
+          html,
+          tag: 'ticket.created_ack',
+        },
+        extraCustomFieldsOnPersist: {
+          ...(autoOrg ? { organization: autoOrg } : {}),
+          ...(autoProd ? { product: autoProd } : {}),
+          ...(payload.messageId ? { emailMessageId: payload.messageId } : {}),
+          ...(cleanNewTicketCc.length > 0 ? { emailCc: cleanNewTicketCc } : {}),
+        },
+        errorLogMessage: 'Failed to send ticket creation ack email',
+      };
 
       return created;
     });
+
+    if (pendingInboundAck) {
+      sendThreadedTicketMail(pendingInboundAck);
+    }
 
     return ticket;
   }
@@ -4438,6 +4548,88 @@ export function recordOutboundMessageId(
     lastEmailMessageId: newMessageId,
     emailReferences: prevRefs,
   };
+}
+
+const ticketMailChains = new Map<string, Promise<void>>();
+
+/**
+ * Serializes outbound ticket emails per ticketId so concurrent or back-to-back
+ * emails (e.g. ack + reply + status resolved) always wait for the previous
+ * email's Message-ID to be persisted and share one unbroken Gmail/RFC 5322 thread.
+ */
+export function enqueueTicketMailTask(ticketId: string, task: () => Promise<void>): void {
+  const previous = ticketMailChains.get(ticketId) ?? Promise.resolve();
+  const next = previous
+    .catch(() => {})
+    .then(task)
+    .finally(() => {
+      if (ticketMailChains.get(ticketId) === next) {
+        ticketMailChains.delete(ticketId);
+      }
+    });
+  ticketMailChains.set(ticketId, next);
+}
+
+/**
+ * Fetches the latest ticket customFields right before sending, attaches the
+ * full In-Reply-To / References chain, sends via MailService, and atomically
+ * re-fetches and appends the new Message-ID without overwriting concurrent updates.
+ */
+export function sendThreadedTicketMail(params: {
+  ticketId: string;
+  prismaClient: {
+    ticket: {
+      findUnique: (args: any) => Promise<{ customFields?: any } | null>;
+      update: (args: any) => Promise<any>;
+    };
+  };
+  mailService: MailService;
+  logger: Logger;
+  channel?: string;
+  message: Omit<MailMessage, 'inReplyTo' | 'references'>;
+  extraCustomFieldsOnPersist?: Record<string, any>;
+  errorLogMessage: string;
+}): void {
+  enqueueTicketMailTask(params.ticketId, async () => {
+    try {
+      const latestBeforeSend = await params.prismaClient.ticket.findUnique({
+        where: { id: params.ticketId },
+        select: { customFields: true },
+      });
+      const { inReplyTo, references } = extractEmailThreading(latestBeforeSend ?? {});
+
+      const sendRes = await params.mailService.sendTicketMail(
+        {
+          ...params.message,
+          ...(inReplyTo ? { inReplyTo } : {}),
+          ...(references && references.length > 0 ? { references } : {}),
+        },
+        params.channel,
+      );
+
+      if (sendRes?.messageId) {
+        const latestAfterSend = await params.prismaClient.ticket.findUnique({
+          where: { id: params.ticketId },
+          select: { customFields: true },
+        });
+        const baseFields = params.extraCustomFieldsOnPersist
+          ? {
+              ...((latestAfterSend?.customFields as Record<string, any>) || {}),
+              ...params.extraCustomFieldsOnPersist,
+            }
+          : latestAfterSend?.customFields;
+        const updatedCustom = recordOutboundMessageId(baseFields, sendRes.messageId);
+        await params.prismaClient.ticket
+          .update({
+            where: { id: params.ticketId },
+            data: { customFields: updatedCustom },
+          })
+          .catch(() => {});
+      }
+    } catch (err) {
+      params.logger.error({ err, ticketId: params.ticketId }, params.errorLogMessage);
+    }
+  });
 }
 
 

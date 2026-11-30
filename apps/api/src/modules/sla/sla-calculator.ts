@@ -51,7 +51,8 @@ export class SlaCalculator {
       };
     }
 
-    const zone = businessHours.timezone || 'UTC';
+    const rawZone = businessHours.timezone || 'UTC';
+    const zone = DateTime.local().setZone(rawZone).isValid ? rawZone : 'UTC';
     const dueAt = this.addBusinessMinutes(startedAt, targetMinutes, businessHours, zone);
 
     const warnMinutes = Math.max(1, Math.round(targetMinutes * warningThreshold));
@@ -126,6 +127,133 @@ export class SlaCalculator {
 
     // Fallback if loop finishes
     return current.toJSDate();
+  }
+
+  /**
+   * Calculates elapsed business minutes between two timestamps using configured
+   * BusinessHours (or 24x7 calendar minutes if none / isAlwaysOpen).
+   */
+  static calculateBusinessMinutesBetween(
+    startDate: Date,
+    endDate: Date,
+    businessHours?: BusinessHoursDefinition | null,
+  ): number {
+    if (endDate.getTime() <= startDate.getTime()) return 0;
+
+    if (
+      !businessHours ||
+      businessHours.isAlwaysOpen ||
+      !businessHours.days ||
+      businessHours.days.length === 0
+    ) {
+      return (endDate.getTime() - startDate.getTime()) / 60_000;
+    }
+
+    const rawZone = businessHours.timezone || 'UTC';
+    const zone = DateTime.local().setZone(rawZone).isValid ? rawZone : 'UTC';
+    const startDt = DateTime.fromJSDate(startDate, { zone });
+    const endDt = DateTime.fromJSDate(endDate, { zone });
+
+    const shiftsByDay = new Map<number, BusinessDayWindow[]>();
+    for (const shift of businessHours.days) {
+      const list = shiftsByDay.get(shift.weekday) ?? [];
+      list.push(shift);
+      list.sort((a, b) => a.startMinute - b.startMinute);
+      shiftsByDay.set(shift.weekday, list);
+    }
+
+    let totalMinutes = 0;
+    let cursorDay = startDt.startOf('day');
+    const lastDay = endDt.startOf('day');
+
+    // Safety cap of 3650 days (~10 years) to prevent runaway loops on bad dates
+    let daysIterated = 0;
+    while (cursorDay <= lastDay && daysIterated < 3650) {
+      const weekday = cursorDay.weekday % 7;
+      if (!this.isHolidayDate(cursorDay, businessHours.holidays) && shiftsByDay.has(weekday)) {
+        const shifts = shiftsByDay.get(weekday)!;
+        const dayStartBound = cursorDay.hasSame(startDt, 'day')
+          ? startDt.hour * 60 + startDt.minute + startDt.second / 60 + startDt.millisecond / 60_000
+          : 0;
+        const dayEndBound = cursorDay.hasSame(endDt, 'day')
+          ? endDt.hour * 60 + endDt.minute + endDt.second / 60 + endDt.millisecond / 60_000
+          : 1440;
+
+        for (const shift of shifts) {
+          const overlapStart = Math.max(shift.startMinute, dayStartBound);
+          const overlapEnd = Math.min(shift.endMinute, dayEndBound);
+          if (overlapEnd > overlapStart) {
+            totalMinutes += overlapEnd - overlapStart;
+          }
+        }
+      }
+
+      cursorDay = cursorDay.plus({ days: 1 });
+      daysIterated++;
+    }
+
+    return totalMinutes;
+  }
+
+  /**
+   * Calculates active business working minutes between `createdAt` and `endAt`,
+   * deducting all durations spent in paused/excluded statuses (e.g. ON_HOLD,
+   * PENDING_CUSTOMER, AWAITING_CUSTOMER_CONFIRMATION, RESOLVED, CLOSED).
+   */
+  static calculateActiveBusinessMinutes(params: {
+    createdAt: Date;
+    endAt: Date;
+    statusEvents: Array<{ fromValue?: string | null; toValue?: string | null; createdAt: Date }>;
+    excludedStatuses?: Set<string>;
+    businessHours?: BusinessHoursDefinition | null;
+  }): number {
+    const { createdAt, endAt, statusEvents, businessHours } = params;
+    if (endAt.getTime() <= createdAt.getTime()) return 0;
+
+    const excluded =
+      params.excludedStatuses ??
+      new Set([
+        'ON_HOLD',
+        'PENDING_CUSTOMER',
+        'AWAITING_CUSTOMER_CONFIRMATION',
+        'RESOLVED',
+        'CLOSED',
+        'CANCELLED',
+      ]);
+
+    const sortedEvents = [...statusEvents]
+      .filter((e) => e.createdAt >= createdAt && e.createdAt <= endAt && e.toValue)
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+
+    let totalActiveMinutes = 0;
+    let currentStatus = sortedEvents[0]?.fromValue || 'NEW';
+    let segmentStart: Date | null = excluded.has(currentStatus) ? null : createdAt;
+
+    for (const ev of sortedEvents) {
+      const nextStatus = ev.toValue!;
+      const isNextExcluded = excluded.has(nextStatus);
+
+      if (!isNextExcluded && segmentStart === null) {
+        // Resuming from paused/resolved state
+        segmentStart = ev.createdAt;
+      } else if (isNextExcluded && segmentStart !== null) {
+        // Entering paused/resolved state: accumulate active segment up to this transition
+        totalActiveMinutes += this.calculateBusinessMinutesBetween(
+          segmentStart,
+          ev.createdAt,
+          businessHours,
+        );
+        segmentStart = null;
+      }
+
+      currentStatus = nextStatus;
+    }
+
+    if (segmentStart !== null) {
+      totalActiveMinutes += this.calculateBusinessMinutesBetween(segmentStart, endAt, businessHours);
+    }
+
+    return totalActiveMinutes;
   }
 
   /**
