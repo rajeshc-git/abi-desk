@@ -605,8 +605,11 @@ export class TicketService {
       const resolvedEvent = await this.prisma.client.ticketEvent.findFirst({
         where: {
           ticketId: id,
-          type: 'STATUS_CHANGED',
-          toValue: ticket.status === 'CLOSED' && !ticket.resolvedAt ? 'CLOSED' : { in: ['RESOLVED', 'CLOSED'] },
+          type: { in: ['RESOLVED', 'CLOSED', 'STATUS_CHANGED'] },
+          OR:
+            ticket.status === 'CLOSED' && !ticket.resolvedAt
+              ? [{ type: 'CLOSED' }, { toValue: 'CLOSED' }]
+              : [{ type: { in: ['RESOLVED', 'CLOSED'] } }, { toValue: { in: ['RESOLVED', 'CLOSED'] } }],
         },
         orderBy: { createdAt: 'desc' },
         select: { actorId: true, actorLabel: true },
@@ -704,9 +707,30 @@ export class TicketService {
             }),
         ),
       this.prisma.client.ticketEvent.findMany({
-        where: { ticketId: { in: targetTicketIds }, type: 'STATUS_CHANGED' },
+        where: {
+          ticketId: { in: targetTicketIds },
+          type: {
+            in: [
+              'STATUS_CHANGED',
+              'RESOLVED',
+              'CLOSED',
+              'REOPENED',
+              'CANCELLED',
+              'ESCALATED',
+              'TIER_CHANGED',
+            ],
+          },
+        },
         orderBy: { createdAt: 'asc' },
-        select: { ticketId: true, fromValue: true, toValue: true, createdAt: true, actorId: true, actorLabel: true },
+        select: {
+          ticketId: true,
+          type: true,
+          fromValue: true,
+          toValue: true,
+          createdAt: true,
+          actorId: true,
+          actorLabel: true,
+        },
       }),
     ]);
 
@@ -732,9 +756,13 @@ export class TicketService {
     >();
     for (const ev of statusEvents) {
       const list = eventsByTicketId.get(ev.ticketId) ?? [];
+      const fallbackToValue =
+        ev.type === 'RESOLVED' || ev.type === 'CLOSED' || ev.type === 'REOPENED' || ev.type === 'CANCELLED'
+          ? ev.type
+          : null;
       list.push({
         fromValue: ev.fromValue,
-        toValue: ev.toValue,
+        toValue: ev.toValue || fallbackToValue,
         createdAt: ev.createdAt,
         actorId: ev.actorId,
         actorLabel: ev.actorLabel,

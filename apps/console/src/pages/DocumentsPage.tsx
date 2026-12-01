@@ -1986,6 +1986,7 @@ export const DocumentsPage: React.FC = () => {
   const [matchedTicketsCache, setMatchedTicketsCache] = useState<any[]>([]);
 
   // CSV Beautifier & Viewer State
+  const viewerStreamIdRef = useRef(0);
   const [isLoadingViewerData, setIsLoadingViewerData] = useState(false);
   const [loadingProgress, setLoadingProgress] = useState<{
     loaded: number;
@@ -2933,10 +2934,15 @@ export const DocumentsPage: React.FC = () => {
     }
   };
 
-  // High-performance parallel chunked fetcher (optimizes up to 50k records with zero UI lag)
+  // High-performance chunked fetcher with instant Batch 1 + gentle background streaming
   const fetchAllMatchingRecords = async (
     customParams?: Record<string, string>,
     onProgress?: (progress: { loaded: number; total: number; percent: number; statusText: string }) => void,
+    onBatchLoaded?: (
+      accumulatedRecords: any[],
+      info: { loaded: number; total: number; isFirstBatch: boolean; isComplete: boolean },
+    ) => void,
+    shouldAbort?: () => boolean,
   ) => {
     const PAGE_SIZE = 500;
     const baseParams = new URLSearchParams();
@@ -2978,35 +2984,58 @@ export const DocumentsPage: React.FC = () => {
     const totalRecords = typeof firstRes?.total === 'number' ? firstRes.total : firstItems.length;
     const totalPages = Math.min(100, Math.ceil(totalRecords / PAGE_SIZE)); // Supports up to 50,000 records
 
+    const applyFilter = (list: any[]) =>
+      customParams ? list : list.filter((t: any) => filterTicketMatches(t, filters, calculatedDates));
+
     if (totalPages <= 1 || firstItems.length === 0) {
+      const filteredFirst = applyFilter(firstItems);
       if (onProgress) {
         onProgress({ loaded: firstItems.length, total: totalRecords, percent: 100, statusText: 'Ready' });
       }
-      return customParams
-        ? firstItems
-        : firstItems.filter((t: any) => filterTicketMatches(t, filters, calculatedDates));
+      if (onBatchLoaded) {
+        onBatchLoaded(filteredFirst, {
+          loaded: firstItems.length,
+          total: totalRecords,
+          isFirstBatch: true,
+          isComplete: true,
+        });
+      }
+      return filteredFirst;
     }
 
     let allRawRecords: any[] = [...firstItems];
     let loadedCount = firstItems.length;
+
+    if (onBatchLoaded) {
+      onBatchLoaded(applyFilter(allRawRecords), {
+        loaded: loadedCount,
+        total: totalRecords,
+        isFirstBatch: true,
+        isComplete: false,
+      });
+    }
 
     if (onProgress) {
       onProgress({
         loaded: loadedCount,
         total: totalRecords,
         percent: Math.min(99, Math.round((loadedCount / totalRecords) * 100)),
-        statusText: `Fetched ${loadedCount.toLocaleString()} of ${totalRecords.toLocaleString()} records...`,
+        statusText: `Loaded ${loadedCount.toLocaleString()} of ${totalRecords.toLocaleString()} records (streaming rest in background)...`,
       });
     }
 
-    // Step 2: Parallel batch retrieval (6 concurrent lanes matches browser HTTP limit & avoids HDD seek thrashing)
+    // Step 2: Gentle background batch retrieval (3 concurrent lanes avoids HDD thrashing)
     const remainingPages: number[] = [];
     for (let p = 2; p <= totalPages; p++) {
       remainingPages.push(p);
     }
 
-    const CONCURRENCY = 6;
+    const CONCURRENCY = 3;
     for (let i = 0; i < remainingPages.length; i += CONCURRENCY) {
+      if (shouldAbort?.()) {
+        return applyFilter(allRawRecords);
+      }
+
       const batch = remainingPages.slice(i, i + CONCURRENCY);
       const batchPromises = batch.map(async (pageNum) => {
         const pageParams = new URLSearchParams(baseParams);
@@ -3016,17 +3045,34 @@ export const DocumentsPage: React.FC = () => {
       });
 
       const batchResults = await Promise.all(batchPromises);
+      if (shouldAbort?.()) {
+        return applyFilter(allRawRecords);
+      }
+
       for (const items of batchResults) {
         allRawRecords.push(...items);
         loadedCount += items.length;
       }
 
+      const isLastBatch = i + CONCURRENCY >= remainingPages.length;
+      if (onBatchLoaded) {
+        onBatchLoaded(applyFilter(allRawRecords), {
+          loaded: loadedCount,
+          total: totalRecords,
+          isFirstBatch: false,
+          isComplete: isLastBatch,
+        });
+      }
+
       if (onProgress) {
+        const pct = Math.min(99, Math.round((loadedCount / totalRecords) * 100));
         onProgress({
           loaded: loadedCount,
           total: totalRecords,
-          percent: Math.min(99, Math.round((loadedCount / totalRecords) * 100)),
-          statusText: `Loaded ${loadedCount.toLocaleString()} of ${totalRecords.toLocaleString()} records (${Math.round((loadedCount / totalRecords) * 100)}%)...`,
+          percent: isLastBatch ? 100 : pct,
+          statusText: isLastBatch
+            ? 'Ready'
+            : `Background sync: ${loadedCount.toLocaleString()} of ${totalRecords.toLocaleString()} records (${pct}%)...`,
         });
       }
 
@@ -3034,19 +3080,7 @@ export const DocumentsPage: React.FC = () => {
       await new Promise((r) => setTimeout(r, 0));
     }
 
-    if (onProgress) {
-      onProgress({
-        loaded: allRawRecords.length,
-        total: totalRecords,
-        percent: 100,
-        statusText: 'Processing and indexing records...',
-      });
-    }
-
-    // Filter defensively for multi-selection criteria if needed
-    return customParams
-      ? allRawRecords
-      : allRawRecords.filter((t: any) => filterTicketMatches(t, filters, calculatedDates));
+    return applyFilter(allRawRecords);
   };
 
   // CSV Generation Function with UTF-8 BOM
@@ -3173,51 +3207,23 @@ export const DocumentsPage: React.FC = () => {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  // Load currently filtered records directly into CSV Beautifier (fetching all pages with high-speed parallel lanes)
+  // Load currently filtered records directly into CSV Beautifier (instant Batch 1 + background streaming)
   const handleLoadCurrentPermutationIntoViewer = async () => {
     if (totalMatchCount === 0 && matchedTicketsCache.length === 0) {
       toast.warning('No tickets match current filters to display');
       return;
     }
 
-    setIsLoadingViewerData(true);
-    setLoadingProgress({
-      loaded: 0,
-      total: totalMatchCount || 50,
-      percent: 5,
-      statusText: 'Connecting to high-speed data stream...',
-    });
+    const runId = ++viewerStreamIdRef.current;
+    const isStale = () => viewerStreamIdRef.current !== runId;
 
-    try {
-      let records: any[] = [];
-      if (totalMatchCount <= matchedTicketsCache.length && matchedTicketsCache.length > 0) {
-        records = matchedTicketsCache;
-      } else {
-        records = await fetchAllMatchingRecords(undefined, (prog) => {
-          setLoadingProgress(prog);
-        });
-      }
+    const activeCols = AVAILABLE_COLUMNS.filter((c) => selectedColumns.has(c.id));
+    const headers = activeCols.map((c) => c.label);
+    const now = new Date();
+    const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate())}`;
 
-      if (records.length === 0) {
-        toast.warning('No tickets match current filters');
-        return;
-      }
-
-      setLoadingProgress({
-        loaded: records.length,
-        total: records.length,
-        percent: 98,
-        statusText: 'Formatting columns and indexing records...',
-      });
-      // Non-blocking yield
-      await new Promise((r) => setTimeout(r, 10));
-
-      const activeCols = AVAILABLE_COLUMNS.filter((c) => selectedColumns.has(c.id));
-      const headers = activeCols.map((c) => c.label);
+    const applyViewerData = (records: any[], isFirstBatch: boolean) => {
       const rows = records.map((t) => activeCols.map((c) => getTicketColumnValue(t, c.id)));
-      const now = new Date();
-      const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate())}`;
-
       const rawCsvRows = rows.map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','));
       const rawCsvText = headers.map((h) => `"${h.replace(/"/g, '""')}"`).join(',') + '\r\n' + rawCsvRows.join('\r\n');
 
@@ -3227,17 +3233,61 @@ export const DocumentsPage: React.FC = () => {
         rows,
         rawText: rawCsvText,
       });
-      setTotalMatchCount(rows.length);
       setMatchedTicketsCache(records);
-      setViewerPage(1);
-      setViewerSearchQuery('');
-      toast.success(`Loaded all ${rows.length.toLocaleString()} filtered ticket records into CSV Beautifier!`);
+      if (isFirstBatch) {
+        setViewerPage(1);
+        setViewerSearchQuery('');
+        setIsLoadingViewerData(false);
+      }
+      return rows.length;
+    };
+
+    setIsLoadingViewerData(true);
+    setLoadingProgress({
+      loaded: 0,
+      total: totalMatchCount || 50,
+      percent: 10,
+      statusText: 'Loading first batch...',
+    });
+
+    try {
+      if (totalMatchCount <= matchedTicketsCache.length && matchedTicketsCache.length > 0) {
+        const count = applyViewerData(matchedTicketsCache, true);
+        setTotalMatchCount(count);
+        toast.success(`Loaded ${count.toLocaleString()} filtered ticket records into CSV Beautifier!`);
+        return;
+      }
+
+      const finalRecords = await fetchAllMatchingRecords(
+        undefined,
+        (prog) => {
+          if (!isStale()) setLoadingProgress(prog);
+        },
+        (accumulated, info) => {
+          if (isStale()) return;
+          if (accumulated.length === 0 && info.isFirstBatch) return;
+          const count = applyViewerData(accumulated, info.isFirstBatch);
+          if (info.isComplete) {
+            setTotalMatchCount(info.total || count);
+            toast.success(`Loaded all ${count.toLocaleString()} filtered ticket records into CSV Beautifier!`);
+          }
+        },
+        isStale,
+      );
+
+      if (!isStale() && finalRecords.length === 0) {
+        toast.warning('No tickets match current filters');
+      }
     } catch (err: any) {
-      console.error('Failed to load tickets into viewer', err);
-      toast.error('Failed to load tickets into CSV viewer');
+      if (!isStale()) {
+        console.error('Failed to load tickets into viewer', err);
+        toast.error('Failed to load tickets into CSV viewer');
+      }
     } finally {
-      setIsLoadingViewerData(false);
-      setLoadingProgress(null);
+      if (!isStale()) {
+        setIsLoadingViewerData(false);
+        setLoadingProgress(null);
+      }
     }
   };
 
