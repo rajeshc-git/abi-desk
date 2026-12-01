@@ -600,9 +600,34 @@ export class TicketService {
       .map((e) => e.trim())
       .filter((e) => e.toLowerCase() !== requesterEmail);
 
+    let resolvedByName: string | null = null;
+    if (ticket.status === 'RESOLVED' || ticket.status === 'CLOSED') {
+      const resolvedEvent = await this.prisma.client.ticketEvent.findFirst({
+        where: {
+          ticketId: id,
+          type: 'STATUS_CHANGED',
+          toValue: ticket.status === 'CLOSED' && !ticket.resolvedAt ? 'CLOSED' : { in: ['RESOLVED', 'CLOSED'] },
+        },
+        orderBy: { createdAt: 'desc' },
+        select: { actorId: true, actorLabel: true },
+      });
+      if (resolvedEvent) {
+        if (resolvedEvent.actorLabel) {
+          resolvedByName = resolvedEvent.actorLabel;
+        } else if (resolvedEvent.actorId) {
+          const actor = await this.prisma.client.user.findUnique({
+            where: { id: resolvedEvent.actorId },
+            select: { fullName: true },
+          });
+          resolvedByName = actor?.fullName ?? null;
+        }
+      }
+    }
+
     return {
       ...ticket,
       cc: cleanCc,
+      resolvedByName,
     };
   }
 
@@ -644,7 +669,14 @@ export class TicketService {
     if (!tickets || tickets.length === 0) return tickets;
 
     const targetTicketIds = tickets
-      .filter((t) => t.firstResponseAt || t.resolvedAt || (t.status !== 'CANCELLED' && t.closedAt))
+      .filter(
+        (t) =>
+          t.firstResponseAt ||
+          t.resolvedAt ||
+          (t.status !== 'CANCELLED' && t.closedAt) ||
+          t.status === 'RESOLVED' ||
+          t.status === 'CLOSED',
+      )
       .map((t) => t.id);
 
     if (targetTicketIds.length === 0) {
@@ -654,6 +686,7 @@ export class TicketService {
         firstResponseTimeSeconds: null,
         resolutionTimeHours: null,
         resolutionTimeSeconds: null,
+        resolvedByName: null,
       }));
     }
 
@@ -673,7 +706,7 @@ export class TicketService {
       this.prisma.client.ticketEvent.findMany({
         where: { ticketId: { in: targetTicketIds }, type: 'STATUS_CHANGED' },
         orderBy: { createdAt: 'asc' },
-        select: { ticketId: true, fromValue: true, toValue: true, createdAt: true },
+        select: { ticketId: true, fromValue: true, toValue: true, createdAt: true, actorId: true, actorLabel: true },
       }),
     ]);
 
@@ -695,17 +728,56 @@ export class TicketService {
 
     const eventsByTicketId = new Map<
       string,
-      Array<{ fromValue?: string | null; toValue?: string | null; createdAt: Date }>
+      Array<{ fromValue?: string | null; toValue?: string | null; createdAt: Date; actorId?: string | null; actorLabel?: string | null }>
     >();
     for (const ev of statusEvents) {
       const list = eventsByTicketId.get(ev.ticketId) ?? [];
-      list.push({ fromValue: ev.fromValue, toValue: ev.toValue, createdAt: ev.createdAt });
+      list.push({
+        fromValue: ev.fromValue,
+        toValue: ev.toValue,
+        createdAt: ev.createdAt,
+        actorId: ev.actorId,
+        actorLabel: ev.actorLabel,
+      });
       eventsByTicketId.set(ev.ticketId, list);
+    }
+
+    // Batch-resolve actor names for resolved/closed tickets
+    const actorIdsToLookup = new Set<string>();
+    const resolvedEventByTicketId = new Map<string, { actorId?: string | null; actorLabel?: string | null }>();
+    for (const t of tickets) {
+      if (t.status !== 'RESOLVED' && t.status !== 'CLOSED') continue;
+      const evs = eventsByTicketId.get(t.id) ?? [];
+      const matching = [...evs]
+        .reverse()
+        .find((e) => (t.status === 'CLOSED' && !t.resolvedAt ? e.toValue === 'CLOSED' : e.toValue === 'RESOLVED' || e.toValue === 'CLOSED'));
+      if (matching) {
+        resolvedEventByTicketId.set(t.id, matching);
+        if (!matching.actorLabel && matching.actorId) {
+          actorIdsToLookup.add(matching.actorId);
+        }
+      }
+    }
+
+    const actorNameById = new Map<string, string>();
+    if (actorIdsToLookup.size > 0) {
+      const actors = await this.prisma.client.user.findMany({
+        where: { id: { in: Array.from(actorIdsToLookup) } },
+        select: { id: true, fullName: true },
+      });
+      for (const a of actors) {
+        if (a.fullName) actorNameById.set(a.id, a.fullName);
+      }
     }
 
     return tickets.map((t) => {
       const events = eventsByTicketId.get(t.id) ?? [];
       const createdAt = new Date(t.createdAt);
+
+      const resolvedEv = resolvedEventByTicketId.get(t.id);
+      const resolvedByName = resolvedEv
+        ? resolvedEv.actorLabel || (resolvedEv.actorId ? actorNameById.get(resolvedEv.actorId) ?? null : null)
+        : null;
 
       const firstResponseActiveMins = t.firstResponseAt
         ? SlaCalculator.calculateActiveBusinessMinutes({
@@ -749,6 +821,7 @@ export class TicketService {
         firstResponseTimeSeconds,
         resolutionTimeHours,
         resolutionTimeSeconds,
+        resolvedByName,
       };
     });
   }

@@ -19,6 +19,8 @@ export interface TicketSummary {
   publicCommentCount?: number;
   createdAt: string;
   updatedAt: string;
+  resolvedAt?: string | null;
+  resolvedByName?: string | null;
 }
 
 interface TicketCardProps {

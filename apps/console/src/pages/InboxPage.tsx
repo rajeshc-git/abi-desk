@@ -2906,6 +2906,18 @@ export const InboxPage: React.FC = () => {
                 </div>
               </div>
 
+              {(selectedTicket.status === 'RESOLVED' || selectedTicket.status === 'CLOSED') &&
+                selectedTicket.resolvedByName && (
+                  <div className="ticket-bottom-metadata-item">
+                    <span className="metadata-label">
+                      {selectedTicket.status === 'CLOSED' && !selectedTicket.resolvedAt
+                        ? 'Closed by:'
+                        : 'Resolved by:'}
+                    </span>
+                    <strong className="metadata-value">{selectedTicket.resolvedByName}</strong>
+                  </div>
+                )}
+
               {/* Desktop: Standard separate channel column */}
               <div className="ticket-bottom-metadata-item channel-desktop-item">
                 <span className="metadata-label">Channel:</span>
