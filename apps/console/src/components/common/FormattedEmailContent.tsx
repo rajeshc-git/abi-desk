@@ -491,6 +491,7 @@ const HtmlEmailRenderer: React.FC<HtmlEmailRendererProps> = ({ rawHtml, classNam
 
           {isQuoteExpanded && (
             <div
+              className="email-body-content"
               style={{
                 marginTop: '4px',
                 paddingLeft: '12px',
@@ -575,6 +576,7 @@ const PlaintextEmailRenderer: React.FC<PlaintextEmailRendererProps> = ({ rawText
 
           {isQuoteExpanded && (
             <div
+              className="email-body-content"
               style={{
                 marginTop: '4px',
                 paddingLeft: '12px',

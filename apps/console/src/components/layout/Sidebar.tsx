@@ -9,6 +9,9 @@ import {
   Shield,
   LogOut,
   Sparkles,
+  Sun,
+  Moon,
+  Eye,
   Palette,
   Save,
   Check,
@@ -26,7 +29,15 @@ import { useSocket } from '../../context/SocketContext';
 import { ZohoDeskLogo } from '../common/ZohoDeskLogo';
 import { Modal } from '../common/Modal';
 import { ApiClient } from '../../api/client';
-import { THEME_PRESETS, applyPrimaryTheme } from '../../styles/theme-utils';
+import {
+  THEME_PRESETS,
+  APPEARANCE_MODES,
+  applyPrimaryTheme,
+  applyAppearanceMode,
+  saveAppearanceMode,
+  getSavedAppearanceMode,
+  type AppearanceMode,
+} from '../../styles/theme-utils';
 import { ApiKeysSettings } from '../settings/ApiKeysSettings';
 import { WebhooksSettings } from '../settings/WebhooksSettings';
 import { ComplianceSettings } from '../settings/ComplianceSettings';
@@ -209,6 +220,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => 
   const [personalThemeColor, setPersonalThemeColor] = useState<string>(
     () => user?.preferences?.themeColor || '#2563eb',
   );
+  const [appearanceMode, setAppearanceMode] = useState<AppearanceMode>(() => getSavedAppearanceMode(user?.id));
   const [isThemeSaving, setIsThemeSaving] = useState(false);
 
   useEffect(() => {
@@ -230,7 +242,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => 
     } else if (activeBrand?.primaryColor) {
       setPersonalThemeColor(activeBrand.primaryColor);
     }
-  }, [isSettingsOpen, user?.preferences?.themeColor, activeBrandId, brands]);
+    const savedMode = getSavedAppearanceMode(user?.id);
+    setAppearanceMode(savedMode);
+    applyAppearanceMode(savedMode);
+  }, [isSettingsOpen, user?.preferences?.themeColor, user?.id, activeBrandId, brands]);
 
   const selectedThemeColor = saveTarget === 'COMPANY' ? brandThemeColor : personalThemeColor;
 
@@ -261,6 +276,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => 
         await reloadBrands();
       } else {
         await updatePersonalTheme(personalThemeColor);
+        saveAppearanceMode(appearanceMode, user?.id);
       }
       setIsSettingsOpen(false);
     } catch (err: any) {
@@ -274,6 +290,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => 
     setIsThemeSaving(true);
     try {
       await updatePersonalTheme(null);
+      setAppearanceMode('light');
+      saveAppearanceMode('light', user?.id);
       const activeBrand = brands.find((b) => b.id === activeBrandId);
       if (activeBrand?.primaryColor) {
         setPersonalThemeColor(activeBrand.primaryColor);
@@ -536,7 +554,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => 
             }}
           >
             {[
-              { id: 'theme' as const, label: 'Console Theme', icon: Palette },
+              { id: 'theme' as const, label: 'Appearance', icon: Palette },
               ...(isAdmin
                 ? [
                     { id: 'api-keys' as const, label: 'API Keys', icon: Key },
@@ -653,6 +671,199 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => 
                 </div>
               )}
 
+              {saveTarget === 'PERSONAL' && (
+                <div
+                  style={{
+                    marginBottom: '16px',
+                    padding: '12px 14px',
+                    borderRadius: '10px',
+                    border: '1px solid var(--border-subtle)',
+                    backgroundColor: 'var(--bg-surface-elevated)',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '12px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <div
+                        style={{
+                          width: '32px',
+                          height: '32px',
+                          borderRadius: '8px',
+                          backgroundColor: 'var(--primary-surface)',
+                          color: 'var(--primary)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        {appearanceMode === 'light' ? <Sun size={16} /> : <Moon size={16} />}
+                      </div>
+                      <div>
+                        <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                          Display Mode
+                        </div>
+                        <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                          {appearanceMode === 'light'
+                            ? 'Daytime light mode'
+                            : 'Night shift eye-care active'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div
+                      style={{
+                        display: 'inline-flex',
+                        padding: '3px',
+                        borderRadius: '8px',
+                        backgroundColor: 'var(--bg-app)',
+                        border: '1px solid var(--border-subtle)',
+                        gap: '2px',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAppearanceMode('light');
+                          applyAppearanceMode('light');
+                        }}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          padding: '5px 10px',
+                          borderRadius: '6px',
+                          border: 'none',
+                          cursor: 'pointer',
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          backgroundColor: appearanceMode === 'light' ? 'var(--bg-surface)' : 'transparent',
+                          color: appearanceMode === 'light' ? 'var(--primary)' : 'var(--text-muted)',
+                          boxShadow: appearanceMode === 'light' ? 'var(--shadow-sm)' : 'none',
+                        }}
+                      >
+                        <Sun size={13} />
+                        <span>Day</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextNight: AppearanceMode =
+                            appearanceMode === 'light' ? 'slate-dark' : appearanceMode;
+                          setAppearanceMode(nextNight);
+                          applyAppearanceMode(nextNight);
+                        }}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          padding: '5px 10px',
+                          borderRadius: '6px',
+                          border: 'none',
+                          cursor: 'pointer',
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          backgroundColor: appearanceMode !== 'light' ? 'var(--bg-surface)' : 'transparent',
+                          color: appearanceMode !== 'light' ? 'var(--primary)' : 'var(--text-muted)',
+                          boxShadow: appearanceMode !== 'light' ? 'var(--shadow-sm)' : 'none',
+                        }}
+                      >
+                        <Moon size={13} />
+                        <span>Night</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {appearanceMode !== 'light' && (
+                    <div
+                      style={{
+                        marginTop: '12px',
+                        paddingTop: '12px',
+                        borderTop: '1px solid var(--border-subtle)',
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                        gap: '8px',
+                      }}
+                    >
+                      {APPEARANCE_MODES.filter((m) => m.id !== 'light').map((mode) => {
+                        const isModeSelected = appearanceMode === mode.id;
+                        const ModeIcon =
+                          mode.id === 'warm-night' ? Eye : mode.id === 'oled-dark' ? Sparkles : Moon;
+                        return (
+                          <button
+                            key={mode.id}
+                            type="button"
+                            onClick={() => {
+                              setAppearanceMode(mode.id);
+                              applyAppearanceMode(mode.id);
+                            }}
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              alignItems: 'flex-start',
+                              gap: '6px',
+                              padding: '10px 11px',
+                              borderRadius: '8px',
+                              border: `1.5px solid ${isModeSelected ? 'var(--primary)' : 'var(--border-subtle)'}`,
+                              backgroundColor: isModeSelected ? 'var(--primary-surface)' : 'var(--bg-surface)',
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                              transition: 'all 0.15s ease',
+                              width: '100%',
+                            }}
+                          >
+                            <div
+                              style={{
+                                width: '100%',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                              }}
+                            >
+                              <div
+                                style={{
+                                  width: '24px',
+                                  height: '24px',
+                                  borderRadius: '6px',
+                                  backgroundColor: mode.surfacePreview,
+                                  border: `1px solid ${mode.textPreview}33`,
+                                  color: mode.textPreview,
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                }}
+                              >
+                                <ModeIcon size={13} />
+                              </div>
+                              {isModeSelected && <Check size={13} style={{ color: 'var(--primary)' }} />}
+                            </div>
+                            <div>
+                              <div
+                                style={{
+                                  fontSize: '12px',
+                                  fontWeight: 600,
+                                  color: isModeSelected ? 'var(--primary)' : 'var(--text-primary)',
+                                }}
+                              >
+                                {mode.name}
+                              </div>
+                              <div style={{ fontSize: '10.5px', color: 'var(--text-muted)' }}>
+                                {mode.subtitle}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div>
                 <label
                   style={{
@@ -663,7 +874,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => 
                     marginBottom: '12px',
                   }}
                 >
-                  {saveTarget === 'COMPANY' ? 'Choose Brand Theme Preset (Applies to all users & widget):' : 'Choose Personal Theme Preset (Applies to your console only):'}
+                  {saveTarget === 'COMPANY' ? 'Choose Brand Theme Preset (Applies to all users & widget):' : 'Choose Personal Accent Color (Applies to your console only):'}
                 </label>
                 <div
                   className="settings-theme-presets-grid"
@@ -688,7 +899,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => 
                           padding: '12px 14px',
                           borderRadius: 'var(--radius-md)',
                           border: `2px solid ${isSelected ? preset.hex : 'var(--border-subtle)'}`,
-                          backgroundColor: isSelected ? preset.surface : '#ffffff',
+                          backgroundColor: isSelected ? preset.surface : 'var(--bg-surface)',
                           cursor: 'pointer',
                           textAlign: 'left',
                           transition: 'all 0.15s ease',

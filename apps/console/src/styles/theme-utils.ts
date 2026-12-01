@@ -72,14 +72,93 @@ export const THEME_PRESETS: ThemePreset[] = [
   },
 ];
 
+export type AppearanceMode = 'light' | 'slate-dark' | 'warm-night' | 'oled-dark';
+
+export interface AppearancePreset {
+  id: AppearanceMode;
+  name: string;
+  subtitle: string;
+  bgPreview: string;
+  surfacePreview: string;
+  textPreview: string;
+}
+
+export const APPEARANCE_MODES: AppearancePreset[] = [
+  {
+    id: 'light',
+    name: 'Crisp Light',
+    subtitle: 'Standard daytime',
+    bgPreview: '#f8fafc',
+    surfacePreview: '#ffffff',
+    textPreview: '#0f172a',
+  },
+  {
+    id: 'slate-dark',
+    name: 'Midnight Slate',
+    subtitle: 'Soft dark for night shift',
+    bgPreview: '#0f172a',
+    surfacePreview: '#1e293b',
+    textPreview: '#e2e8f0',
+  },
+  {
+    id: 'warm-night',
+    name: 'Warm Night',
+    subtitle: 'Low blue-light eye care',
+    bgPreview: '#161412',
+    surfacePreview: '#211d18',
+    textPreview: '#ede6dc',
+  },
+  {
+    id: 'oled-dark',
+    name: 'Pure OLED Dark',
+    subtitle: 'Deep dark room contrast',
+    bgPreview: '#09090b',
+    surfacePreview: '#141417',
+    textPreview: '#e4e4e7',
+  },
+];
+
+export function getSavedAppearanceMode(userId?: string): AppearanceMode {
+  try {
+    const key = userId ? `abidesk_appearance_mode_${userId}` : 'abidesk_appearance_mode';
+    const raw = localStorage.getItem(key) || localStorage.getItem('abidesk_appearance_mode');
+    if (raw === 'light' || raw === 'slate-dark' || raw === 'warm-night' || raw === 'oled-dark') {
+      return raw;
+    }
+  } catch {}
+  return 'light';
+}
+
+export function applyAppearanceMode(mode: AppearanceMode) {
+  const root = document.documentElement;
+  if (mode === 'light') {
+    root.removeAttribute('data-theme');
+  } else {
+    root.setAttribute('data-theme', mode);
+  }
+  const currentPrimary = localStorage.getItem('abidesk_theme_color') || '#2563eb';
+  applyPrimaryTheme(currentPrimary);
+}
+
+export function saveAppearanceMode(mode: AppearanceMode, userId?: string) {
+  applyAppearanceMode(mode);
+  try {
+    localStorage.setItem('abidesk_appearance_mode', mode);
+    if (userId) {
+      localStorage.setItem(`abidesk_appearance_mode_${userId}`, mode);
+    }
+  } catch {}
+}
+
 export function applyPrimaryTheme(hexColor: string) {
   const root = document.documentElement;
   const match = THEME_PRESETS.find((p) => p.hex.toLowerCase() === hexColor.toLowerCase());
+  const isDark = root.hasAttribute('data-theme');
 
   const primary = match ? match.hex : hexColor;
   const hover = match ? match.hover : hexColor;
-  const surface = match ? match.surface : `${hexColor}15`;
-  const border = match ? match.border : `${hexColor}40`;
+  const surface = isDark ? `${primary}26` : match ? match.surface : `${hexColor}15`;
+  const border = isDark ? `${primary}55` : match ? match.border : `${hexColor}40`;
 
   root.style.setProperty('--primary', primary);
   root.style.setProperty('--primary-hover', hover);
@@ -91,6 +170,11 @@ export function applyPrimaryTheme(hexColor: string) {
 
 export function initThemeFromStorage() {
   const token = localStorage.getItem('abidesk_token');
+  if (token) {
+    applyAppearanceMode(getSavedAppearanceMode());
+  } else {
+    applyAppearanceMode('light');
+  }
   const saved = localStorage.getItem('abidesk_theme_color');
   if (token && saved) {
     applyPrimaryTheme(saved);

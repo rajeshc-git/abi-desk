@@ -245,7 +245,7 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
               position: 'relative',
               display: 'flex',
               alignItems: 'center',
-              backgroundColor: isFocused ? '#ffffff' : '#f8fafc',
+              backgroundColor: isFocused ? 'var(--bg-surface)' : 'var(--bg-input)',
               border: isFocused ? '1px solid var(--primary)' : '1px solid var(--border-subtle)',
               borderRadius: 'var(--radius-md)',
               padding: '0 10px',

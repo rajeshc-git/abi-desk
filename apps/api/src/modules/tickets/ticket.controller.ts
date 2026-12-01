@@ -343,6 +343,32 @@ export class TicketController {
     return this.tickets.addComment(principal, params.id, dto);
   }
 
+  // -- Read State -----------------------------------------------------------
+
+  @Post('read-all')
+  @RequireAnyPermission('ticket:read:own', 'ticket:read:tenant')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async markAllRead(@CurrentUser() principal: AuthenticatedPrincipal) {
+    await this.tickets.markAllAsRead(principal);
+  }
+
+  @Post('read-batch')
+  @RequireAnyPermission('ticket:read:own', 'ticket:read:tenant')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async markBatchRead(
+    @CurrentUser() principal: AuthenticatedPrincipal,
+    @Body() body: { ticketIds?: string[] },
+  ) {
+    await this.tickets.markBatchAsRead(principal, Array.isArray(body?.ticketIds) ? body.ticketIds : []);
+  }
+
+  @Post(':id/read')
+  @RequireAnyPermission('ticket:read:own', 'ticket:read:tenant')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async markRead(@CurrentUser() principal: AuthenticatedPrincipal, @Param() params: TicketIdParamDto) {
+    await this.tickets.markAsRead(principal, params.id);
+  }
+
   // -- Watchers -------------------------------------------------------------
 
   @Post(':id/watch')

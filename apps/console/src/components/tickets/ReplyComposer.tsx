@@ -1453,6 +1453,7 @@ export const ReplyComposer: React.FC<ReplyComposerProps> = ({
                 }}
               >
                 <span
+                  className="mention-bar-label"
                   style={{
                     fontWeight: 600,
                     color: 'var(--primary, #2563eb)',
@@ -1467,6 +1468,7 @@ export const ReplyComposer: React.FC<ReplyComposerProps> = ({
                 {detectedMentions.map((name) => (
                   <span
                     key={name}
+                    className="mention-bar-chip"
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',

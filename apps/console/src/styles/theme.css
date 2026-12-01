@@ -70,6 +70,97 @@
   --font-mono: 'JetBrains Mono', monospace;
 }
 
+/* Night Shift & Eye-Care Dark Modes */
+[data-theme='slate-dark'] {
+  color-scheme: dark;
+  --bg-app: #0b1120;
+  --bg-sidebar: #0f172a;
+  --bg-surface: #1e293b;
+  --bg-surface-elevated: #263348;
+  --bg-surface-hover: #293548;
+  --bg-hover: #293548;
+  --bg-subtle: #172033;
+  --bg-input: #0f172a;
+  --primary-surface: rgba(59, 130, 246, 0.16);
+  --primary-border: rgba(59, 130, 246, 0.35);
+
+  --border-subtle: #2b394f;
+  --border-medium: #3b4c66;
+  --border-strong: #4e6280;
+
+  --text-primary: #e2e8f0;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+
+  --internal-bg: #2a2210;
+  --internal-border: #664d14;
+  --internal-text: #fde68a;
+
+  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.45), 0 2px 4px -1px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.55), 0 4px 6px -2px rgba(0, 0, 0, 0.35);
+}
+
+[data-theme='warm-night'] {
+  color-scheme: dark;
+  --bg-app: #141210;
+  --bg-sidebar: #1a1714;
+  --bg-surface: #211d18;
+  --bg-surface-elevated: #2a251f;
+  --bg-surface-hover: #2e2922;
+  --bg-hover: #2e2922;
+  --bg-subtle: #1c1915;
+  --bg-input: #171411;
+  --primary-surface: rgba(217, 119, 6, 0.18);
+  --primary-border: rgba(217, 119, 6, 0.38);
+
+  --border-subtle: #352e26;
+  --border-medium: #473e33;
+  --border-strong: #5c5042;
+
+  --text-primary: #ede6dc;
+  --text-secondary: #d4cabd;
+  --text-muted: #a39788;
+
+  --internal-bg: #2b2213;
+  --internal-border: #6e511d;
+  --internal-text: #fcd38d;
+
+  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.5), 0 2px 4px -1px rgba(0, 0, 0, 0.32);
+  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.6), 0 4px 6px -2px rgba(0, 0, 0, 0.4);
+}
+
+[data-theme='oled-dark'] {
+  color-scheme: dark;
+  --bg-app: #050507;
+  --bg-sidebar: #09090b;
+  --bg-surface: #141417;
+  --bg-surface-elevated: #1c1c21;
+  --bg-surface-hover: #202026;
+  --bg-hover: #202026;
+  --bg-subtle: #101013;
+  --bg-input: #09090b;
+  --primary-surface: rgba(59, 130, 246, 0.16);
+  --primary-border: rgba(59, 130, 246, 0.35);
+
+  --border-subtle: #27272a;
+  --border-medium: #3f3f46;
+  --border-strong: #52525b;
+
+  --text-primary: #f4f4f5;
+  --text-secondary: #d4d4d8;
+  --text-muted: #a1a1aa;
+
+  --internal-bg: #241c0d;
+  --internal-border: #5c4412;
+  --internal-text: #fde68a;
+
+  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.5);
+  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.6), 0 2px 4px -1px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.7), 0 4px 6px -2px rgba(0, 0, 0, 0.5);
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -119,4 +210,376 @@ button, input, select, textarea {
 }
 ::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
+}
+
+/* =========================================================================
+   Global Night / Dark Mode Overrides (Strictly scoped under [data-theme])
+   Zero impact on default Light theme (:root without data-theme).
+   ========================================================================= */
+
+[data-theme] ::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+}
+
+[data-theme] ::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+/* Remap hardcoded inline white & light-slate surfaces on secondary pages (skip .email-body-content) */
+[data-theme] :is(
+  [style*="background-color: rgb(255, 255, 255)"],
+  [style*="background: rgb(255, 255, 255)"],
+  [style*="background-color: white"],
+  [style*="background: white"]
+):not(.email-body-content):not(.email-body-content *) {
+  background-color: var(--bg-surface) !important;
+  background-image: none !important;
+}
+
+[data-theme] :is(
+  [style*="background-color: rgb(248, 250, 252)"],
+  [style*="background: rgb(248, 250, 252)"],
+  [style*="background-color: rgba(248, 250, 252"],
+  [style*="background: rgba(248, 250, 252"],
+  [style*="background-color: rgb(249, 250, 251)"],
+  [style*="background: rgb(249, 250, 251)"],
+  [style*="background-color: rgb(251, 252, 253)"],
+  [style*="background: rgb(251, 252, 253)"],
+  [style*="background-color: rgb(250, 251, 253)"],
+  [style*="background: rgb(250, 251, 253)"],
+  [style*="background-color: rgb(250, 251, 252)"],
+  [style*="background: rgb(250, 251, 252)"],
+  [style*="background-color: rgb(250, 250, 250)"],
+  [style*="background: rgb(250, 250, 250)"]
+):not(.email-body-content):not(.email-body-content *) {
+  background-color: var(--bg-surface-elevated) !important;
+  background-image: none !important;
+}
+
+/* Soft amber cards & Internal Note surfaces (e.g., Morning Duty, Inbox Internal Notes) */
+[data-theme] :is(
+  [style*="background-color: rgb(255, 251, 235)"],
+  [style*="background: rgb(255, 251, 235)"]
+) {
+  background-color: rgba(245, 158, 11, 0.12) !important;
+  background-image: none !important;
+}
+
+[data-theme] :is(
+  [style*="background-color: rgb(255, 253, 245)"],
+  [style*="background: rgb(255, 253, 245)"]
+) {
+  background-color: var(--internal-bg) !important;
+  background-image: none !important;
+}
+
+[data-theme] :is(
+  [style*="background-color: rgb(254, 243, 199)"],
+  [style*="background: rgb(254, 243, 199)"],
+  [style*="background-color: rgb(253, 230, 138)"],
+  [style*="background: rgb(253, 230, 138)"]
+) {
+  background-color: rgba(245, 158, 11, 0.2) !important;
+  background-image: none !important;
+}
+
+[data-theme] [style*="color: rgb(146, 64, 14)"] {
+  color: #fde68a !important;
+}
+
+[data-theme] :is(
+  [style*="background-color: rgb(241, 245, 249)"],
+  [style*="background: rgb(241, 245, 249)"],
+  [style*="background-color: rgba(241, 245, 249"],
+  [style*="background: rgba(241, 245, 249"],
+  [style*="background-color: rgb(226, 232, 240)"],
+  [style*="background: rgb(226, 232, 240)"],
+  [style*="background-color: rgb(243, 244, 246)"],
+  [style*="background: rgb(243, 244, 246)"]
+):not(.email-body-content):not(.email-body-content *) {
+  background-color: var(--bg-surface-hover) !important;
+  background-image: none !important;
+}
+
+/* Remap light red/rose delete buttons & subtle pastel info banners */
+[data-theme] :is(
+  [style*="background-color: rgb(255, 245, 245)"],
+  [style*="background: rgb(255, 245, 245)"],
+  [style*="background-color: rgb(254, 242, 242)"],
+  [style*="background: rgb(254, 242, 242)"],
+  [style*="background-color: rgb(255, 241, 242)"],
+  [style*="background: rgb(255, 241, 242)"]
+) {
+  background-color: rgba(239, 68, 68, 0.14) !important;
+  background-image: none !important;
+}
+
+[data-theme] :is(
+  [style*="solid rgb(254, 226, 226)"],
+  [style*="border-color: rgb(254, 226, 226)"],
+  [style*="solid rgb(254, 202, 202)"],
+  [style*="border-color: rgb(254, 202, 202)"]
+) {
+  border-color: rgba(239, 68, 68, 0.35) !important;
+}
+
+[data-theme] :is(
+  [style*="background"][style*="rgb(239, 246, 255)"],
+  [style*="background"][style*="rgb(240, 253, 244)"],
+  [style*="background"][style*="rgb(240, 249, 255)"]
+) {
+  background-color: var(--bg-surface-elevated) !important;
+  background-image: none !important;
+}
+
+[data-theme] :is(
+  [style*="solid rgb(191, 219, 254)"],
+  [style*="border-color: rgb(191, 219, 254)"]
+) {
+  border-color: rgba(59, 130, 246, 0.35) !important;
+}
+
+/* Remap hardcoded inline light borders */
+[data-theme] :is(
+  [style*="solid rgb(226, 232, 240)"],
+  [style*="border-color: rgb(226, 232, 240)"],
+  [style*="solid rgb(203, 213, 225)"],
+  [style*="border-color: rgb(203, 213, 225)"],
+  [style*="solid rgb(229, 231, 235)"],
+  [style*="border-color: rgb(229, 231, 235)"],
+  [style*="solid rgb(209, 213, 219)"],
+  [style*="border-color: rgb(209, 213, 219)"]
+) {
+  border-color: var(--border-subtle) !important;
+}
+
+/* Remap hardcoded inline dark text colors for legibility (skip .email-body-content) */
+[data-theme] :is(
+  [style*="color: rgb(15, 23, 42)"],
+  [style*="color: rgb(30, 41, 59)"],
+  [style*="color: rgb(17, 24, 39)"],
+  [style*="color: rgb(31, 41, 55)"]
+):not(.email-body-content):not(.email-body-content *) {
+  color: var(--text-primary) !important;
+}
+
+[data-theme] :is(
+  [style*="color: rgb(51, 65, 85)"],
+  [style*="color: rgb(71, 85, 105)"],
+  [style*="color: rgb(55, 65, 81)"],
+  [style*="color: rgb(75, 85, 99)"]
+):not(.email-body-content):not(.email-body-content *) {
+  color: var(--text-secondary) !important;
+}
+
+/* Form controls & native dropdowns in dark mode */
+[data-theme] input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+[data-theme] select,
+[data-theme] textarea {
+  background-color: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  border-color: var(--border-subtle);
+}
+
+[data-theme] option {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+/* Recharts charts & tooltips in Analytics & SLA */
+[data-theme] .recharts-cartesian-grid line {
+  stroke: var(--border-subtle) !important;
+}
+
+[data-theme] .recharts-text,
+[data-theme] .recharts-cartesian-axis-tick-value {
+  fill: var(--text-secondary) !important;
+}
+
+[data-theme] .recharts-default-tooltip {
+  background-color: var(--bg-surface-elevated) !important;
+  border-color: var(--border-subtle) !important;
+  color: var(--text-primary) !important;
+}
+
+/* Preserve crisp white text on primary action buttons */
+[data-theme] .btn-primary {
+  color: #ffffff !important;
+}
+
+/* Profile modal & secondary layout classes with hardcoded light colors */
+[data-theme] .profile-action-btn,
+[data-theme] .profile-info-card:hover,
+[data-theme] .profile-role-badge {
+  background: var(--bg-surface-elevated);
+}
+
+[data-theme] .profile-action-btn.danger {
+  background: var(--bg-surface-elevated);
+  border-color: rgba(239, 68, 68, 0.4);
+}
+
+[data-theme] .profile-kind-pill.customer {
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+  border-color: var(--border-subtle);
+}
+
+/* Shared component classes from components.css with hardcoded light colors */
+[data-theme] .card {
+  background-color: var(--bg-surface);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+[data-theme] .btn-secondary {
+  background-color: var(--bg-surface-elevated);
+  border-color: var(--border-medium);
+  color: var(--text-primary);
+}
+
+[data-theme] .btn-secondary:hover {
+  background-color: var(--bg-surface-hover);
+  border-color: var(--border-strong);
+}
+
+[data-theme] .btn-danger {
+  background-color: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #f87171;
+}
+
+[data-theme] .btn-danger:hover {
+  background-color: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
+}
+
+[data-theme] .form-control,
+[data-theme] .form-select,
+[data-theme] .form-textarea {
+  background-color: var(--bg-surface-elevated);
+  border-color: var(--border-medium);
+  color: var(--text-primary);
+}
+
+[data-theme] .form-control:focus,
+[data-theme] .form-select:focus,
+[data-theme] .form-textarea:focus {
+  background-color: var(--bg-surface-elevated);
+  border-color: var(--primary);
+}
+
+[data-theme] .form-control:disabled,
+[data-theme] .form-select:disabled,
+[data-theme] .form-textarea:disabled {
+  background-color: var(--bg-surface);
+  color: var(--text-muted);
+}
+
+[data-theme] .timeline-card:not(.internal-note),
+[data-theme] .reply-composer-card,
+[data-theme] .composer-textarea {
+  background-color: var(--bg-surface);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+[data-theme] .composer-toolbar,
+[data-theme] .composer-footer,
+[data-theme] .tier-pill {
+  background-color: var(--bg-surface-elevated);
+  border-color: var(--border-subtle);
+}
+
+[data-theme] .inbox-status-tab-btn:hover {
+  color: var(--text-primary);
+  background-color: var(--bg-surface-hover);
+}
+
+[data-theme] .inbox-status-tab-btn.active {
+  background-color: var(--bg-surface);
+  color: var(--primary);
+}
+
+/* Live Chat canvas dark-mode grid */
+[data-theme] .livechat-stream-container,
+[data-theme] .livechat-empty-workspace {
+  background-color: var(--bg-app) !important;
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.06) 1px, transparent 1px) !important;
+}
+
+/* Channel badge pills (Email, API, Widget, Portal, Chat, Phone, Web) */
+[data-theme] .channel-badge-pill {
+  color: #f1f5f9 !important;
+}
+
+/* Mapped domain pills & mapped product badges in Setup (Organizations / Tags) */
+[data-theme] [style*="color: rgb(2, 132, 199)"] {
+  color: #f1f5f9 !important;
+}
+
+[data-theme] [style*="color: rgb(147, 51, 234)"] {
+  color: #e9d5ff !important;
+}
+
+/* Ticket header Priority & Tier dropdown buttons (match whitish Category/Tag/Status pills) */
+[data-theme] .priority-popover-btn,
+[data-theme] .tier-popover-btn {
+  color: var(--text-primary) !important;
+  background-color: var(--bg-surface-elevated) !important;
+  border-color: var(--border-subtle) !important;
+}
+
+/* Ticket number badge (#ABI-xxxx) in Inbox list, Inbox header & Full Workspace */
+[data-theme] .ticket-id-badge,
+[data-theme] .ticket-card-number {
+  color: #f8fafc !important;
+}
+
+/* Selected option label & "Current" pill inside Tier/Priority/Status dropdowns */
+[data-theme] :is(.tier-popover-dropdown, .priority-popover-dropdown, .status-popover-dropdown) [style*="font-weight: 700"] {
+  color: var(--text-primary) !important;
+}
+
+[data-theme] :is(.tier-popover-dropdown, .priority-popover-dropdown, .status-popover-dropdown) [style*="font-size: 10px"][style*="font-weight: 700"] {
+  background-color: var(--bg-surface-hover) !important;
+  border: 1px solid var(--border-subtle) !important;
+}
+
+/* Warm amber text (e.g. Add Internal Note button, Morning Duty label) */
+[data-theme] [style*="color: rgb(180, 83, 9)"] {
+  color: #fcd34d !important;
+}
+
+/* Mention tags (@user) — WhatsApp/Slack dark-mode style crisp sky-white */
+[data-theme] .mention-chip,
+[data-theme] [data-mention],
+[data-theme] .mention-bar-chip {
+  color: #bae6fd !important;
+  background-color: rgba(56, 189, 248, 0.16) !important;
+  border-color: rgba(56, 189, 248, 0.35) !important;
+}
+
+[data-theme] .mention-bar-chip button,
+[data-theme] .mention-bar-label {
+  color: #7dd3fc !important;
+}
+
+/* Universal HTML email / ticket body paper canvas in dark mode:
+   Every inbound HTML email (Outlook, Gmail, Postmark, Bitbucket, tables, signatures)
+   renders on a crisp #ffffff paper card with its exact original Light-mode colors,
+   so 100% of email combinations are guaranteed readable with zero contrast bugs. */
+[data-theme] .email-body-content {
+  background-color: #ffffff !important;
+  color: #1e293b !important;
+  border-radius: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-subtle);
+}
+
+[data-theme] .email-body-content a {
+  color: #2563eb;
 }

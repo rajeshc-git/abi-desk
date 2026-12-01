@@ -411,6 +411,7 @@ export class TicketService {
     this.logger.info({ ticketId: ticket.id, number: ticket.number, tenantId }, 'Ticket created');
 
     const result = await this.findByIdOrThrow(principal, ticket.id);
+
     if (this.gateway) {
       this.gateway.broadcastTicketCreated(tenantId, result);
     }
@@ -463,6 +464,10 @@ export class TicketService {
         },
         errorLogMessage: 'Failed to send ticket creation ack email',
       });
+    }
+
+    if (principal.userId) {
+      await this.markAsReadQuietly(tenantId, principal.userId, result.id);
     }
 
     return result;
@@ -855,6 +860,156 @@ export class TicketService {
   }
 
   /**
+   * Marks a ticket as read for the signed-in user (persisted per user in DB).
+   */
+  async markAsRead(principal: AuthenticatedPrincipal, ticketId: string): Promise<void> {
+    await this.ensureTicketExistsAndScoped(principal, ticketId);
+    const tenantId = principal.tenantId;
+    if (!tenantId) return;
+    await this.markAsReadQuietly(tenantId, principal.userId, ticketId);
+  }
+
+  /**
+   * Marks all tickets as read for the signed-in user by advancing their
+   * `ticketsReadWatermark` and updating existing `ticket_read_state` cursors.
+   */
+  async markAllAsRead(principal: AuthenticatedPrincipal): Promise<void> {
+    if (!principal.userId) return;
+    const now = new Date();
+    const nowIso = now.toISOString();
+
+    const userRecord = await this.prisma.client.user.findUnique({
+      where: { id: principal.userId },
+      select: { externalMetadata: true },
+    });
+    const metadata =
+      userRecord?.externalMetadata &&
+      typeof userRecord.externalMetadata === 'object' &&
+      !Array.isArray(userRecord.externalMetadata)
+        ? (userRecord.externalMetadata as Record<string, any>)
+        : {};
+
+    await Promise.all([
+      this.prisma.client.user.update({
+        where: { id: principal.userId },
+        data: { externalMetadata: { ...metadata, ticketsReadWatermark: nowIso } },
+      }),
+      this.prisma.client.ticketReadState.updateMany({
+        where: { userId: principal.userId },
+        data: { lastReadAt: now },
+      }),
+    ]);
+  }
+
+  /**
+   * Marks only the specified (scoped) ticket IDs as read for the signed-in user.
+   */
+  async markBatchAsRead(principal: AuthenticatedPrincipal, ticketIds: string[]): Promise<void> {
+    if (!principal.userId || !principal.tenantId || !ticketIds?.length) return;
+    const scopeFilter = ticketFilterFor(principal);
+    if (!scopeFilter) return;
+
+    const cleanIds = Array.from(new Set(ticketIds.filter((id) => typeof id === 'string' && id.trim())));
+    if (cleanIds.length === 0) return;
+
+    const scopedTickets = await this.prisma.client.ticket.findMany({
+      where: { id: { in: cleanIds }, deletedAt: null, ...scopeFilter },
+      select: { id: true },
+    });
+    if (scopedTickets.length === 0) return;
+
+    const tenantId = principal.tenantId;
+    const now = new Date();
+    await Promise.all(
+      scopedTickets.map((t) =>
+        this.prisma.client.ticketReadState.upsert({
+          where: { userId_ticketId: { userId: principal.userId, ticketId: t.id } },
+          create: { tenantId, userId: principal.userId, ticketId: t.id, lastReadAt: now },
+          update: { lastReadAt: now },
+        }),
+      ),
+    );
+  }
+
+  private async markAsReadQuietly(
+    tenantId: string,
+    userId: string,
+    ticketId: string,
+  ): Promise<void> {
+    try {
+      const now = new Date();
+      await this.prisma.client.ticketReadState.upsert({
+        where: { userId_ticketId: { userId, ticketId } },
+        create: { tenantId, userId, ticketId, lastReadAt: now },
+        update: { lastReadAt: now },
+      });
+    } catch {
+      // Never block ticket operations if read-cursor update fails
+    }
+  }
+
+  /**
+   * Computes per-user `isUnread` from `ticket_read_state` + user's baseline
+   * `ticketsReadWatermark` so historical tickets aren't flooded as unread on rollout.
+   */
+  private async attachReadState(principal: AuthenticatedPrincipal, tickets: any[]) {
+    if (!tickets || tickets.length === 0 || !principal.userId) return tickets;
+
+    try {
+      const ticketIds = tickets.map((t) => t.id);
+      const [userRecord, readStates] = await Promise.all([
+        this.prisma.client.user.findUnique({
+          where: { id: principal.userId },
+          select: { externalMetadata: true },
+        }),
+        this.prisma.client.ticketReadState.findMany({
+          where: { userId: principal.userId, ticketId: { in: ticketIds } },
+          select: { ticketId: true, lastReadAt: true },
+        }),
+      ]);
+
+      const metadata =
+        userRecord?.externalMetadata &&
+        typeof userRecord.externalMetadata === 'object' &&
+        !Array.isArray(userRecord.externalMetadata)
+          ? (userRecord.externalMetadata as Record<string, any>)
+          : {};
+
+      let watermarkMs: number;
+      if (typeof metadata.ticketsReadWatermark === 'string') {
+        const parsed = Date.parse(metadata.ticketsReadWatermark);
+        watermarkMs = Number.isNaN(parsed) ? Date.now() : parsed;
+      } else {
+        const nowIso = new Date().toISOString();
+        watermarkMs = Date.parse(nowIso);
+        await this.prisma.client.user
+          .update({
+            where: { id: principal.userId },
+            data: { externalMetadata: { ...metadata, ticketsReadWatermark: nowIso } },
+          })
+          .catch(() => {});
+      }
+
+      const readMap = new Map<string, number>();
+      for (const rs of readStates) {
+        readMap.set(rs.ticketId, rs.lastReadAt.getTime());
+      }
+
+      return tickets.map((t) => {
+        const activityMs = new Date(t.lastActivityAt || t.createdAt).getTime();
+        const lastReadMs = readMap.get(t.id);
+        const isUnread = lastReadMs !== undefined ? activityMs > lastReadMs : activityMs > watermarkMs;
+        return {
+          ...t,
+          isUnread,
+        };
+      });
+    } catch {
+      return tickets;
+    }
+  }
+
+  /**
    * Fast existence and permission check without joining heavy relations or diagnostic payloads.
    */
   async ensureTicketExistsAndScoped(principal: AuthenticatedPrincipal, ticketId: string) {
@@ -911,9 +1066,10 @@ export class TicketService {
 
     const ticketsWithCc = await this.attachCreationCc(tickets);
     const enrichedTickets = await this.attachTimeMetrics(ticketsWithCc);
+    const withReadState = await this.attachReadState(principal, enrichedTickets);
 
     return {
-      tickets: enrichedTickets,
+      tickets: withReadState,
       total,
       page: query.page,
       pageSize: query.pageSize,
@@ -1327,9 +1483,11 @@ export class TicketService {
     });
 
     const result = await this.findByIdOrThrow(principal, id);
+
     if (this.gateway) {
       this.gateway.broadcastTicketUpdated(tenantId, id, result);
     }
+
     return result;
   }
 
@@ -1796,6 +1954,10 @@ export class TicketService {
       actorId: principal.userId,
       actorEmail: principal.email,
     });
+
+    if (principal.userId) {
+      await this.markAsReadQuietly(tenantId, principal.userId, ticketId);
+    }
 
     if (this.gateway) {
       const ticketProduct = (ticket as any).customFields?.product || (ticket as any).product;
@@ -3532,9 +3694,10 @@ export class TicketService {
 
     const ticketsWithCc = await this.attachCreationCc(tickets);
     const enrichedTickets = await this.attachTimeMetrics(ticketsWithCc);
+    const withReadState = await this.attachReadState(principal, enrichedTickets);
 
     return {
-      tickets: enrichedTickets,
+      tickets: withReadState,
       total: count,
       page: query.page,
       pageSize: query.pageSize,

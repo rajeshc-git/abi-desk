@@ -150,6 +150,12 @@
   color: #c2410c;
   border: 1px solid #ffedd5;
 }
+.badge-awaiting_customer_confirmation,
+.badge-awaiting-customer-confirmation {
+  background-color: #f5f3ff;
+  color: #6d28d9;
+  border: 1px solid #ddd6fe;
+}
 .badge-on_hold,
 .badge-on-hold {
   background-color: #fff1f2;

@@ -142,6 +142,7 @@ export const TicketDetailPage: React.FC = () => {
   useEffect(() => {
     if (id) {
       loadTicketDetails(id);
+      ApiClient.post(`/tickets/${id}/read`, {}).catch(() => {});
       try {
         const key = user?.id ? `unread_ticket_ids_${user.id}` : 'unread_ticket_ids';
         const existing: string[] = JSON.parse(localStorage.getItem(key) || '[]');

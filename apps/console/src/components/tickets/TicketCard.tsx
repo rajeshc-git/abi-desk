@@ -21,6 +21,7 @@ export interface TicketSummary {
   updatedAt: string;
   resolvedAt?: string | null;
   resolvedByName?: string | null;
+  isUnread?: boolean;
 }
 
 interface TicketCardProps {
@@ -85,13 +86,16 @@ const TicketCardComponent: React.FC<TicketCardProps> = ({ ticket, isSelected, is
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          rowGap: '4px',
+          columnGap: '8px',
           marginBottom: '6px',
-          gap: '8px',
           minWidth: 0,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flexShrink: 1, overflow: 'hidden' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
           <span
+            className="ticket-card-number"
             style={{
               fontFamily: 'var(--font-mono)',
               fontSize: '12px',

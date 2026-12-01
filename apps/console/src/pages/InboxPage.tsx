@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback, useLayoutEffect, useRef } from
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Filter,
-  RefreshCw,
+  RotateCw,
   Plus,
   UserCheck,
   ArrowUpRight,
@@ -28,6 +28,9 @@ import {
   Grid,
   Zap,
   Mail,
+  MailOpen,
+  MoreVertical,
+  Check,
   MessageSquare,
   Phone,
 } from 'lucide-react';
@@ -455,6 +458,56 @@ export const InboxPage: React.FC = () => {
     } catch {}
   }, [unreadTicketIds, user?.id]);
 
+  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+  const [unreadFirst, setUnreadFirst] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isMoreMenuOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setIsMoreMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [isMoreMenuOpen]);
+
+  const handleMarkAllAsRead = async () => {
+    setIsMoreMenuOpen(false);
+    if (selectedIds.size > 0) {
+      const targetIds = Array.from(selectedIds);
+      const targetSet = new Set(targetIds);
+      setUnreadTicketIds((prev) => {
+        const next = new Set(prev);
+        for (const id of targetIds) next.delete(id);
+        return next;
+      });
+      setTickets((prev) =>
+        prev.map((t) => (targetSet.has(t.id) ? { ...t, isUnread: false } : t)),
+      );
+      setSelectedIds(new Set());
+      try {
+        await ApiClient.post('/tickets/read-batch', { ticketIds: targetIds });
+        toast.success(
+          `Marked ${targetIds.length} ticket${targetIds.length > 1 ? 's' : ''} as read`,
+        );
+      } catch {
+        toast.error('Failed to mark selected tickets as read');
+      }
+      return;
+    }
+
+    setUnreadTicketIds(new Set());
+    setTickets((prev) => prev.map((t) => ({ ...t, isUnread: false })));
+    try {
+      await ApiClient.post('/tickets/read-all', {});
+      toast.success('All tickets marked as read');
+    } catch {
+      toast.error('Failed to mark all tickets as read');
+    }
+  };
+
   // Filters
   const [statusFilter, setStatusFilter] = useState<string>('ALL_OPEN');
   const [priorityFilter, setPriorityFilter] = useState<string>('');
@@ -812,6 +865,8 @@ export const InboxPage: React.FC = () => {
       setTotalCount(total);
       setPage(1);
       setHasMore(1 < pages);
+      // Authoritative DB-backed unread state per user
+      setUnreadTicketIds(new Set(list.filter((t: TicketSummary) => t.isUnread).map((t: TicketSummary) => t.id)));
 
       const isMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
       const explicitParamId = searchParams.get('ticketId');
@@ -898,6 +953,14 @@ export const InboxPage: React.FC = () => {
       setPage(nextPage);
       setTotalCount(total);
       setHasMore(nextPage < pages);
+      setUnreadTicketIds((prev) => {
+        const next = new Set(prev);
+        for (const item of list as TicketSummary[]) {
+          if (item.isUnread) next.add(item.id);
+          else next.delete(item.id);
+        }
+        return next;
+      });
     } catch (err: any) {
       toast.error(`Failed to load more tickets: ${err.message}`);
     } finally {
@@ -935,6 +998,7 @@ export const InboxPage: React.FC = () => {
         next.delete(t.id);
         return next;
       });
+      ApiClient.post(`/tickets/${t.id}/read`, {}).catch(() => {});
     },
     [setSearchParams]
   );
@@ -951,6 +1015,7 @@ export const InboxPage: React.FC = () => {
         next.delete(paramId);
         return next;
       });
+      ApiClient.post(`/tickets/${paramId}/read`, {}).catch(() => {});
       if (!selectedTicket || selectedTicket.id !== paramId) {
         const found = tickets.find((t) => t.id === paramId);
         if (found) {
@@ -1229,18 +1294,163 @@ export const InboxPage: React.FC = () => {
                 </span>
               )}
             </div>
-            <div style={{ display: 'flex', gap: '6px' }}>
-              <button onClick={() => setIsCreateOpen(true)} className="btn btn-primary btn-sm">
+            <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+              <button onClick={() => setIsCreateOpen(true)} className="btn btn-primary btn-sm" style={{ marginRight: '4px' }}>
                 <Plus size={14} /> New Ticket
               </button>
               <button
+                type="button"
                 onClick={() => loadTickets(true)}
-                className="btn btn-secondary btn-sm"
                 title="Refresh Tickets"
                 disabled={isLoading}
+                style={{
+                  width: '30px',
+                  height: '30px',
+                  borderRadius: '50%',
+                  border: 'none',
+                  background: 'transparent',
+                  color: 'var(--text-secondary, #475569)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: isLoading ? 'not-allowed' : 'pointer',
+                  transition: 'background-color 0.15s ease',
+                }}
+                onMouseEnter={(e) => {
+                  if (!isLoading) e.currentTarget.style.backgroundColor = 'var(--bg-hover, #f1f5f9)';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.backgroundColor = 'transparent';
+                }}
               >
-                <RefreshCw size={13} style={{ animation: isLoading ? 'spin 1s linear infinite' : 'none' }} />
+                <RotateCw size={15} style={{ animation: isLoading ? 'spin 1s linear infinite' : 'none' }} />
               </button>
+              <div ref={moreMenuRef} style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  onClick={() => setIsMoreMenuOpen((v) => !v)}
+                  title="More actions"
+                  aria-label="More actions"
+                  style={{
+                    width: '30px',
+                    height: '30px',
+                    borderRadius: '50%',
+                    border: 'none',
+                    background: isMoreMenuOpen ? 'var(--bg-hover, #f1f5f9)' : 'transparent',
+                    color: 'var(--text-secondary, #475569)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    transition: 'background-color 0.15s ease',
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.backgroundColor = 'var(--bg-hover, #f1f5f9)';
+                  }}
+                  onMouseLeave={(e) => {
+                    if (!isMoreMenuOpen) e.currentTarget.style.backgroundColor = 'transparent';
+                  }}
+                >
+                  <MoreVertical size={16} />
+                </button>
+                {isMoreMenuOpen && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 'calc(100% + 6px)',
+                      right: 0,
+                      width: '230px',
+                      backgroundColor: 'var(--bg-surface, #ffffff)',
+                      border: '1px solid var(--border-subtle, #e2e8f0)',
+                      borderRadius: '10px',
+                      boxShadow: '0 10px 25px rgba(0, 0, 0, 0.12)',
+                      padding: '6px 0',
+                      zIndex: 50,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={handleMarkAllAsRead}
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '10px',
+                        padding: '9px 14px',
+                        background: 'transparent',
+                        border: 'none',
+                        cursor: 'pointer',
+                        fontSize: '13px',
+                        fontWeight: 500,
+                        color: 'var(--text-primary, #0f172a)',
+                        textAlign: 'left',
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.backgroundColor = 'var(--bg-hover, #f1f5f9)';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.backgroundColor = 'transparent';
+                      }}
+                    >
+                      <MailOpen size={15} style={{ color: 'var(--text-muted, #64748b)' }} />
+                      <span>{selectedIds.size > 0 ? 'Mark as read' : 'Mark all as read'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUnreadFirst((v) => !v);
+                        setIsMoreMenuOpen(false);
+                      }}
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '10px',
+                        padding: '9px 14px',
+                        background: unreadFirst ? 'var(--primary-surface, #eff6ff)' : 'transparent',
+                        border: 'none',
+                        cursor: 'pointer',
+                        fontSize: '13px',
+                        fontWeight: unreadFirst ? 600 : 500,
+                        color: unreadFirst ? 'var(--primary, #2563eb)' : 'var(--text-primary, #0f172a)',
+                        textAlign: 'left',
+                      }}
+                      onMouseEnter={(e) => {
+                        if (!unreadFirst) e.currentTarget.style.backgroundColor = 'var(--bg-hover, #f1f5f9)';
+                      }}
+                      onMouseLeave={(e) => {
+                        if (!unreadFirst) e.currentTarget.style.backgroundColor = 'transparent';
+                      }}
+                    >
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <Zap size={15} style={{ color: unreadFirst ? 'var(--primary, #2563eb)' : 'var(--text-muted, #64748b)' }} />
+                        <span>Unread first</span>
+                      </span>
+                      {unreadFirst && <Check size={14} style={{ color: 'var(--primary, #2563eb)' }} />}
+                    </button>
+                    <div
+                      style={{
+                        margin: '4px 0',
+                        borderTop: '1px solid var(--border-subtle, #e2e8f0)',
+                      }}
+                    />
+                    <div
+                      style={{
+                        padding: '8px 14px',
+                        fontSize: '12px',
+                        fontStyle: 'italic',
+                        color: 'var(--text-muted, #64748b)',
+                        lineHeight: 1.4,
+                      }}
+                    >
+                      {selectedIds.size > 0
+                        ? `${selectedIds.size} ticket${selectedIds.size > 1 ? 's' : ''} selected`
+                        : 'Select tickets to see more actions'}
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -1355,7 +1565,13 @@ export const InboxPage: React.FC = () => {
             </div>
           ) : (
             <>
-              {tickets.map((t) => (
+              {(unreadFirst
+                ? [
+                    ...tickets.filter((t) => unreadTicketIds.has(t.id) || t.isUnread),
+                    ...tickets.filter((t) => !unreadTicketIds.has(t.id) && !t.isUnread),
+                  ]
+                : tickets
+              ).map((t) => (
                 <div
                   key={t.id}
                   style={{
@@ -1445,7 +1661,7 @@ export const InboxPage: React.FC = () => {
               >
                 {isLoadingMore ? (
                   <>
-                    <RefreshCw size={13} style={{ animation: 'spin 1s linear infinite' }} />
+                    <RotateCw size={13} style={{ animation: 'spin 1s linear infinite' }} />
                     <span>Loading more conversations...</span>
                   </>
                 ) : (
@@ -1514,15 +1730,16 @@ export const InboxPage: React.FC = () => {
                 border: '1px solid var(--border-subtle)',
                 borderRadius: '8px',
                 backgroundColor: 'var(--bg-surface)',
-                gap: '8px',
+                rowGap: '6px',
+                columnGap: '8px',
                 flexShrink: 0,
                 margin: 0,
-                flexWrap: 'nowrap',
+                flexWrap: 'wrap',
                 position: 'relative',
                 zIndex: 40,
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1, overflow: 'hidden' }}>
+              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', rowGap: '6px', columnGap: '6px', minWidth: 0, flex: '1 1 auto', overflow: 'visible' }}>
                 <button
                   onClick={() => {
                     setSelectedTicket(null);
@@ -1547,7 +1764,7 @@ export const InboxPage: React.FC = () => {
                   #{selectedTicket.number}
                 </span>
 
-                <div className="desktop-only-pill" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <div className="desktop-only-pill" style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', rowGap: '6px', columnGap: '6px' }}>
                   <PriorityPopover
                     priority={selectedTicket.priority}
                     onPriorityChange={handlePriorityChange}
@@ -1582,14 +1799,15 @@ export const InboxPage: React.FC = () => {
                         backgroundColor: 'rgba(56, 189, 248, 0.12)',
                         color: '#0284c7',
                         border: '1px solid rgba(56, 189, 248, 0.25)',
-                        whiteSpace: 'nowrap',
-                        maxWidth: '130px',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
+                        maxWidth: '150px',
+                        minWidth: 0,
                       }}
                       title={`Organization: ${(selectedTicket as any).customFields?.organization || (selectedTicket as any).organization}`}
                     >
-                      🏢 {(selectedTicket as any).customFields?.organization || (selectedTicket as any).organization}
+                      <span style={{ flexShrink: 0 }}>🏢</span>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+                        {(selectedTicket as any).customFields?.organization || (selectedTicket as any).organization}
+                      </span>
                     </span>
                   )}
                   {((selectedTicket as any).customFields?.product || (selectedTicket as any).product) && (
@@ -1599,14 +1817,15 @@ export const InboxPage: React.FC = () => {
                         backgroundColor: 'rgba(168, 85, 247, 0.12)',
                         color: '#9333ea',
                         border: '1px solid rgba(168, 85, 247, 0.25)',
-                        whiteSpace: 'nowrap',
-                        maxWidth: '110px',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
+                        maxWidth: '120px',
+                        minWidth: 0,
                       }}
                       title={`Product: ${(selectedTicket as any).customFields?.product || (selectedTicket as any).product}`}
                     >
-                      📦 {(selectedTicket as any).customFields?.product || (selectedTicket as any).product}
+                      <span style={{ flexShrink: 0 }}>📦</span>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+                        {(selectedTicket as any).customFields?.product || (selectedTicket as any).product}
+                      </span>
                     </span>
                   )}
                 </div>
@@ -1629,7 +1848,7 @@ export const InboxPage: React.FC = () => {
                   <Grid size={16} />
                 </button>
 
-                <div className="desktop-only-pill" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <div className="desktop-only-pill" style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', rowGap: '6px', columnGap: '6px' }}>
                   <TierPopover
                     tier={selectedTicket.tier}
                     onTierSelect={handleTierEscalate}

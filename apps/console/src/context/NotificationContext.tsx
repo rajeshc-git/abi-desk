@@ -38,11 +38,44 @@ interface NotificationContextType {
   addNotification: (notif: Omit<AppNotification, 'id' | 'createdAt' | 'isRead'>) => void;
   openCelebration: (data: CelebrationData) => void;
   openBroadcast: (data: BroadcastData) => void;
+  desktopAlertsEnabled: boolean;
+  toggleDesktopAlerts: () => Promise<void>;
 }
 
 const NotificationContext = createContext<NotificationContextType | undefined>(undefined);
 
 import { isUserScopedToTicket } from '../utils/ticketScope';
+
+function playNotificationChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+
+    const playTone = (freq: number, startOffset: number, duration: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + startOffset);
+      gain.gain.setValueAtTime(0.001, now + startOffset);
+      gain.gain.exponentialRampToValueAtTime(0.09, now + startOffset + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + startOffset + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + startOffset);
+      osc.stop(now + startOffset + duration);
+    };
+
+    playTone(587.33, 0, 0.14); // D5
+    playTone(880.0, 0.1, 0.22); // A5
+    setTimeout(() => {
+      ctx.close().catch(() => {});
+    }, 500);
+  } catch {
+    // Audio playback may be blocked until user interaction
+  }
+}
 
 export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user } = useAuth();
@@ -50,6 +83,71 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const toast = useToast();
 
   const storageKey = user?.id ? `abidesk_notifications_${user.id}` : 'abidesk_notifications_guest';
+  const desktopPrefKey = user?.id ? `abidesk_desktop_alerts_${user.id}` : 'abidesk_desktop_alerts_guest';
+
+  const [desktopAlertsEnabled, setDesktopAlertsEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(desktopPrefKey) === 'true';
+      return saved && typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted';
+    } catch {
+      return false;
+    }
+  });
+  const desktopAlertsRef = useRef(desktopAlertsEnabled);
+  useEffect(() => {
+    desktopAlertsRef.current = desktopAlertsEnabled;
+  }, [desktopAlertsEnabled]);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(desktopPrefKey) === 'true';
+      setDesktopAlertsEnabled(
+        saved && typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted',
+      );
+    } catch {
+      setDesktopAlertsEnabled(false);
+    }
+  }, [desktopPrefKey]);
+
+  const toggleDesktopAlerts = useCallback(async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      toast.warning('Desktop notifications are not supported in this browser.');
+      return;
+    }
+
+    if (desktopAlertsRef.current) {
+      setDesktopAlertsEnabled(false);
+      try {
+        localStorage.setItem(desktopPrefKey, 'false');
+      } catch {}
+      toast.info('Desktop & sound notifications turned off.');
+      return;
+    }
+
+    if (Notification.permission === 'denied') {
+      toast.error('Desktop notifications are blocked in browser settings. Please allow notifications for this site.');
+      return;
+    }
+
+    const permission =
+      Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+
+    if (permission === 'granted') {
+      setDesktopAlertsEnabled(true);
+      try {
+        localStorage.setItem(desktopPrefKey, 'true');
+      } catch {}
+      playNotificationChime();
+      try {
+        new Notification('ABI Desk Notifications Enabled', {
+          body: 'You will now receive real-time OS desktop alerts with sound.',
+        });
+      } catch {}
+      toast.success('Desktop & sound alerts enabled!');
+    } else {
+      toast.warning('Notification permission was not granted.');
+    }
+  }, [desktopPrefKey, toast]);
 
   const [notifications, setNotifications] = useState<AppNotification[]>(() => {
     try {
@@ -234,36 +332,69 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     ApiClient.delete(`/notifications/${id}`).catch(() => {});
   }, []);
 
+  const notificationsRef = useRef<AppNotification[]>(notifications);
+  useEffect(() => {
+    notificationsRef.current = notifications;
+  }, [notifications]);
+
   const addNotification = useCallback(
     (notif: Omit<AppNotification, 'id' | 'createdAt' | 'isRead'>) => {
-      setNotifications((prev) => {
-        // Prevent duplicate broadcast announcement with same message
-        if (
-          notif.type === 'BROADCAST' &&
-          prev.some((p) => p.type === 'BROADCAST' && p.message === notif.message)
-        ) {
-          return prev;
+      const current = notificationsRef.current;
+      if (
+        notif.type === 'BROADCAST' &&
+        current.some((p) => p.type === 'BROADCAST' && p.message === notif.message)
+      ) {
+        return;
+      }
+
+      const isDuplicate = current.some(
+        (p) =>
+          p.ticketId === notif.ticketId &&
+          p.type === notif.type &&
+          p.message === notif.message &&
+          Math.abs(Date.now() - new Date(p.createdAt).getTime()) < 4000,
+      );
+      if (isDuplicate) return;
+
+      const newNotif: AppNotification = {
+        ...notif,
+        id: `notif_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+        createdAt: new Date().toISOString(),
+        isRead: false,
+      };
+
+      setNotifications((prev) => [newNotif, ...prev.slice(0, 998)]);
+
+      if (
+        desktopAlertsRef.current &&
+        typeof window !== 'undefined' &&
+        'Notification' in window &&
+        Notification.permission === 'granted'
+      ) {
+        playNotificationChime();
+        try {
+          const cleanTitle = (notif.title || 'ABI Desk').replace(/<[^>]*>/g, '').trim();
+          const cleanBody = (notif.message || '')
+            .replace(/<[^>]*>/g, ' ')
+            .replace(/&quot;/g, '"')
+            .replace(/&amp;/g, '&')
+            .replace(/\s+/g, ' ')
+            .trim();
+          const osNotif = new Notification(cleanTitle, {
+            body: cleanBody,
+            tag: newNotif.id,
+          });
+          osNotif.onclick = () => {
+            window.focus();
+            if (notif.linkUrl) {
+              window.location.assign(notif.linkUrl);
+            }
+            osNotif.close();
+          };
+        } catch {
+          // Ignore OS notification errors if browser restricts background construction
         }
-
-        // Prevent duplicate notification for same ticketId + type within last 4 seconds
-        const isDuplicate = prev.some(
-          (p) =>
-            p.ticketId === notif.ticketId &&
-            p.type === notif.type &&
-            p.message === notif.message &&
-            Math.abs(Date.now() - new Date(p.createdAt).getTime()) < 4000,
-        );
-        if (isDuplicate) return prev;
-
-        const newNotif: AppNotification = {
-          ...notif,
-          id: `notif_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-          createdAt: new Date().toISOString(),
-          isRead: false,
-        };
-
-        return [newNotif, ...prev.slice(0, 998)];
-      });
+      }
     },
     [],
   );
@@ -512,6 +643,8 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         addNotification,
         openCelebration,
         openBroadcast,
+        desktopAlertsEnabled,
+        toggleDesktopAlerts,
       }}
     >
       {children}

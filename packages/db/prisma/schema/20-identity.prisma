@@ -120,6 +120,7 @@ model User {
   ticketsCapaUpdated Ticket[]        @relation("TicketCapaUpdater")
   ticketComments     TicketComment[]
   ticketWatchers     TicketWatcher[]
+  ticketReadStates   TicketReadState[]
 
   mediaAssets       MediaAsset[]
   approvalDecisions ApprovalDecision[]

@@ -131,17 +131,20 @@ interface StatusBadgeProps {
 export const StatusBadge: React.FC<StatusBadgeProps> = ({ status }) => {
   const normalized = (status || '').toLowerCase().replace(/_/g, '-');
   const normalizedUnder = (status || '').toLowerCase();
+  const fullLabel = (status || '').replace(/_/g, ' ');
   const label =
     status === 'OPEN'
       ? 'Open'
       : status === 'IN_PROGRESS'
       ? 'In Progress'
-      : (status || '').replace(/_/g, ' ');
+      : status === 'AWAITING_CUSTOMER_CONFIRMATION'
+      ? 'Awaiting Confirm'
+      : fullLabel;
 
   const isNew = normalized === 'new';
 
   return (
-    <span className={`badge badge-${normalized} badge-${normalizedUnder}`}>
+    <span className={`badge badge-${normalized} badge-${normalizedUnder}`} title={fullLabel}>
       {isNew && (
         <span
           style={{

@@ -9,6 +9,8 @@ import {
   Ticket,
   ExternalLink,
   X,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { useNotifications, AppNotification } from '../../context/NotificationContext';
 import { useAuth } from '../../context/AuthContext';
@@ -24,7 +26,18 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
   onClose,
   triggerRef,
 }) => {
-  const { notifications, unreadCount, markAsRead, markAllAsRead, clearAll, deleteNotification, openCelebration, openBroadcast } = useNotifications();
+  const {
+    notifications,
+    unreadCount,
+    markAsRead,
+    markAllAsRead,
+    clearAll,
+    deleteNotification,
+    openCelebration,
+    openBroadcast,
+    desktopAlertsEnabled,
+    toggleDesktopAlerts,
+  } = useNotifications();
   const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<'ALL' | 'MENTIONS'>('ALL');
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -143,9 +156,9 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
           backgroundColor: 'var(--bg-surface-elevated, #f8fafc)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-primary)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+            <span style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-primary)', whiteSpace: 'nowrap' }}>
               Notifications
             </span>
             {unreadCount > 0 && (
@@ -155,8 +168,11 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
                   fontWeight: 700,
                   backgroundColor: 'var(--primary, #2563eb)',
                   color: '#ffffff',
-                  padding: '1px 7px',
+                  padding: '2px 7px',
                   borderRadius: '10px',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
+                  lineHeight: 1.2,
                 }}
               >
                 {unreadCount > 999 ? '999+' : unreadCount} new
@@ -164,7 +180,41 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
             )}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+            <button
+              type="button"
+              onClick={toggleDesktopAlerts}
+              title={
+                desktopAlertsEnabled
+                  ? 'Desktop & sound alerts ON (click to mute)'
+                  : 'Enable OS desktop & sound notifications'
+              }
+              aria-label={desktopAlertsEnabled ? 'Disable desktop alerts' : 'Enable desktop alerts'}
+              style={{
+                background: desktopAlertsEnabled ? 'rgba(22, 163, 74, 0.12)' : 'transparent',
+                border: desktopAlertsEnabled
+                  ? '1px solid rgba(22, 163, 74, 0.3)'
+                  : '1px solid var(--border-subtle, #e2e8f0)',
+                color: desktopAlertsEnabled ? '#15803d' : 'var(--text-muted, #64748b)',
+                width: '28px',
+                height: '28px',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                borderRadius: '50%',
+                flexShrink: 0,
+                transition: 'all 0.15s ease',
+              }}
+              onMouseEnter={(e) => {
+                if (!desktopAlertsEnabled) e.currentTarget.style.backgroundColor = 'var(--bg-hover, #f1f5f9)';
+              }}
+              onMouseLeave={(e) => {
+                if (!desktopAlertsEnabled) e.currentTarget.style.backgroundColor = 'transparent';
+              }}
+            >
+              {desktopAlertsEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
+            </button>
             {unreadCount > 0 && (
               <button
                 type="button"
@@ -180,8 +230,10 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '4px',
-                  padding: '3px 6px',
-                  borderRadius: '4px',
+                  padding: '4px 6px',
+                  borderRadius: '6px',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
                 }}
                 onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-hover)')}
                 onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
@@ -197,11 +249,13 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
                 border: 'none',
                 color: 'var(--text-muted)',
                 cursor: 'pointer',
-                padding: '4px',
-                borderRadius: '4px',
+                width: '28px',
+                height: '28px',
+                borderRadius: '50%',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
+                flexShrink: 0,
               }}
               onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-hover)')}
               onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
