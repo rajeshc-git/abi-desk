@@ -3346,7 +3346,11 @@ export class TicketService {
   }
 
   /**
-   * Full-text search path.
+   * Full-text & structured search path.
+   *
+   * Searches across the full tenant backlog first (ranked by relevance + recency),
+   * then intersects matching candidate IDs with Prisma's `where` (RBAC scope +
+   * active tab/queue filters) so tickets beyond row 5,000 are never dropped.
    *
    * `websearch_to_tsquery` is used rather than `to_tsquery` because it accepts what
    * users actually type - quoted phrases, `or`, a stray hyphen - instead of throwing a
@@ -3358,28 +3362,16 @@ export class TicketService {
     where: Prisma.TicketWhereInput,
   ) {
     const term = query.q!.trim();
+    const cleanNumberTerm = term.replace(/^#/, '') || term;
     const skip = (query.page - 1) * query.pageSize;
     const likePattern = `%${term}%`;
+    const numberLikePattern = `%${cleanNumberTerm}%`;
 
-    const scoped = await this.prisma.client.ticket.findMany({
-      where,
-      select: { id: true },
-      // Bounded: full-text candidates are intersected with the scope filter in
-      // memory, so the ceiling keeps a pathological query from loading the backlog.
-      take: 5_000,
-    });
-
-    if (scoped.length === 0) {
-      return { tickets: [], total: 0, page: query.page, pageSize: query.pageSize, pages: 0 };
-    }
-
-    const allowedIds = scoped.map((row) => row.id);
-
-    const ranked = await this.prisma.client.$queryRaw<Array<{ id: string; rank: number }>>`
+    const candidates = await this.prisma.client.$queryRaw<Array<{ id: string; rank: number }>>`
       SELECT t.id,
         (
           COALESCE(ts_rank(t."searchVector", websearch_to_tsquery('english', ${term})), 0.0) +
-          CASE WHEN t.number ILIKE ${likePattern} THEN 3.0 ELSE 0.0 END +
+          CASE WHEN t.number ILIKE ${numberLikePattern} THEN 3.0 ELSE 0.0 END +
           CASE WHEN u.email ILIKE ${likePattern} THEN 2.5 ELSE 0.0 END +
           CASE WHEN u."fullName" ILIKE ${likePattern} THEN 2.0 ELSE 0.0 END +
           CASE WHEN EXISTS (
@@ -3391,10 +3383,10 @@ export class TicketService {
         )::float AS rank
       FROM ticket t
       LEFT JOIN "user" u ON t."requesterId" = u.id
-      WHERE t.id = ANY(${allowedIds}::uuid[])
+      WHERE t."deletedAt" IS NULL
         AND (
           t."searchVector" @@ websearch_to_tsquery('english', ${term})
-          OR t.number ILIKE ${likePattern}
+          OR t.number ILIKE ${numberLikePattern}
           OR u.email ILIKE ${likePattern}
           OR u."fullName" ILIKE ${likePattern}
           OR t."customFields"::text ILIKE ${likePattern}
@@ -3405,42 +3397,38 @@ export class TicketService {
           )
         )
       ORDER BY rank DESC, t."lastActivityAt" DESC
-      LIMIT ${query.pageSize} OFFSET ${skip}
+      LIMIT 5000
     `;
 
-    const total = await this.prisma.client.$queryRaw<Array<{ count: bigint }>>`
-      SELECT count(*)::bigint AS count
-      FROM ticket t
-      LEFT JOIN "user" u ON t."requesterId" = u.id
-      WHERE t.id = ANY(${allowedIds}::uuid[])
-        AND (
-          t."searchVector" @@ websearch_to_tsquery('english', ${term})
-          OR t.number ILIKE ${likePattern}
-          OR u.email ILIKE ${likePattern}
-          OR u."fullName" ILIKE ${likePattern}
-          OR t."customFields"::text ILIKE ${likePattern}
-          OR EXISTS (
-            SELECT 1 FROM ticket_tag tt 
-            JOIN tag tg ON tt."tagId" = tg.id 
-            WHERE tt."ticketId" = t.id AND (tg.name ILIKE ${likePattern} OR tg.slug ILIKE ${likePattern})
-          )
-        )
-    `;
+    if (candidates.length === 0) {
+      return { tickets: [], total: 0, page: query.page, pageSize: query.pageSize, pages: 0 };
+    }
 
-    const rankedIds = ranked.map((row) => row.id);
-
-    const rows = await this.prisma.client.ticket.findMany({
-      where: { id: { in: rankedIds } },
-      select: TICKET_LIST_SELECT,
+    const candidateIds = candidates.map((row) => row.id);
+    const allowedRows = await this.prisma.client.ticket.findMany({
+      where: { AND: [where, { id: { in: candidateIds } }] },
+      select: { id: true },
     });
+
+    const allowedSet = new Set(allowedRows.map((row) => row.id));
+    const rankedAllowedIds = candidateIds.filter((id) => allowedSet.has(id));
+    const count = rankedAllowedIds.length;
+    const pagedIds = rankedAllowedIds.slice(skip, skip + query.pageSize);
+
+    const rows =
+      pagedIds.length > 0
+        ? await this.prisma.client.ticket.findMany({
+            where: { id: { in: pagedIds } },
+            select: TICKET_LIST_SELECT,
+          })
+        : [];
 
     // Restore relevance order, which `findMany` does not preserve.
     const byId = new Map(rows.map((row) => [row.id, row]));
-    const tickets = rankedIds
+    const tickets = pagedIds
       .map((id) => byId.get(id))
       .filter((row): row is (typeof rows)[number] => row !== undefined);
 
-    const count = Number(total[0]?.count ?? 0);
     const ticketsWithCc = await this.attachCreationCc(tickets);
     const enrichedTickets = await this.attachTimeMetrics(ticketsWithCc);
 
